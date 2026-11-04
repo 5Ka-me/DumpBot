@@ -66,7 +66,8 @@ async def test_a_failed_write_is_logged_and_dropped(caplog):
     assert "could not record AI usage" in caplog.text
 
 
-async def test_the_spend_is_read_once_per_job_with_the_jobs_own_calls(sessionmaker, engine):
+async def test_the_spend_is_read_once_per_job_with_the_jobs_own_calls(sessionmaker, engine, monkeypatch):
+    monkeypatch.setattr(clock, "utcnow", lambda: NOW)  # the rows written must fall into NOW's month
     meter.install(engine)
     async with sessionmaker() as s:
         s.add(AiUsage(created_at=NOW, purpose="extract", model="m", cost_usd=Decimal("0.4")))
