@@ -8,12 +8,18 @@ too -> ``AIUnavailable``. A 404 from the fallback never turns a paid primary ans
 ``AIUnavailable`` is raised if there was one, ``AIModelNotFound`` only when both models are missing, else
 ``AIBadResponse``. Images route to vision-capable models (``llm_model`` / ``vision_fallback_model``).
 
+The fallback model is the one of the moment (``ChutesClient.fallback``, after ``refresh_models``): the configured
+model while chutes has it, else a usable stand-in, else none (the primary alone). A model known to answer 404 is never
+asked as the fallback. When the fallback answers 404 in the middle of a message and the primary has nothing usable
+either, the new stand-in (if any) is asked once in its place (``_settle``); ``ExtractOutput.missing_fallback`` /
+``fallback_stand_in`` let the processor tell the owner.
+
 Fast switch to the fallback (docs/features/iteration-3.md §1), for ``extract``, ``split_steps`` and ``answer_query``:
 - a primary model on pause (``ChutesClient.cooldown_left``: a 408 / 429 / 5xx / timeout, or ``LOST_HEDGES_TO_PAUSE``
   parallel races in a row lost without an answer, within ``llm_cooldown_s``) is skipped while the fallback is neither
   paused nor missing (404): the fallback stands in for it alone, with the primary's repair retry (nothing usable ->
   ``AIUnavailable`` with ``retry_after`` = the rest of the pause). A 404 from the fallback there sends the message to
-  the paused primary at once (``ExtractOutput.missing_fallback`` lets the processor tell the owner);
+  the paused primary at once (and to the fallback's stand-in after it, if the primary fails too);
 - no valid result from the primary within ``llm_hedge_after_s`` -> the fallback is asked in parallel (its own pause
   does not stop that, only a ``Retry-After`` it sent: ``ChutesClient.retry_after_left``); the first valid result
   wins, the other call is cancelled (``HEDGE_LOST``, recorded in ``ai_usage``; a primary that lost counts towards
@@ -111,7 +117,9 @@ class ExtractOutput:
     model: str
     prompt_version: str
     missing_model: str | None = None  # the primary model answered 404: ``model`` is the fallback
-    missing_fallback: str | None = None  # the fallback model answered 404 and has not answered since
+    # The configured fallback model is gone from chutes (404, or not in GET /models; ``ChutesClient.fallback``) ...
+    missing_fallback: str | None = None
+    fallback_stand_in: str | None = None  # ... and this model stands in for it (None: nothing can)
 
 
 @dataclass
@@ -142,21 +150,21 @@ def _split_schema() -> dict[str, Any]:
 
 async def extract(client: ChutesClient, settings: Settings, inp: ExtractInput) -> ExtractOutput:
     """Run the fallback ladder and apply the ``force_query`` / ``reply_item`` overrides to the result."""
-    has_images = bool(inp.images)
-    fallback = settings.vision_fallback_model if has_images else settings.llm_fallback_model
+    vision = bool(inp.images)
     ext, model, missing = await _ladder(
         client,
         settings,
         _messages(inp),
-        purpose="vision" if has_images else "extract",
-        fallback=fallback,
+        purpose="vision" if vision else "extract",
+        vision=vision,
         out_cls=Extraction,
         schema=_schema(),
         schema_name="extraction",
     )
     out = _output(ext, inp, model, missing_model=missing)
-    if fallback and fallback != settings.llm_model and client.is_missing(fallback):
-        out.missing_fallback = fallback
+    fallback = client.fallback(vision=vision)
+    if fallback.gone is not None:
+        out.missing_fallback, out.fallback_stand_in = fallback.gone, fallback.model
     return out
 
 
@@ -175,7 +183,7 @@ async def split_steps(client: ChutesClient, settings: Settings, inp: SplitInput)
         settings,
         messages,
         purpose="split",
-        fallback=settings.llm_fallback_model,
+        vision=False,
         out_cls=SplitResult,
         schema=_split_schema(),
         schema_name="steps",
@@ -191,7 +199,7 @@ async def _ladder[M: BaseModel](
     messages: list[dict],
     *,
     purpose: str,
-    fallback: str | None,
+    vision: bool,
     out_cls: type[M],
     schema: dict[str, Any],
     schema_name: str,
@@ -220,7 +228,7 @@ async def _ladder[M: BaseModel](
             schema_name=schema_name,
         )
 
-    return await _with_fallback(client, settings, run, fallback=fallback, what=schema_name)
+    return await _with_fallback(client, settings, run, vision=vision, what=schema_name)
 
 
 @dataclass
@@ -243,26 +251,29 @@ async def _with_fallback[T](
     settings: Settings,
     run: Callable[[str, bool], Coroutine[Any, Any, T | None]],
     *,
-    fallback: str | None,
+    vision: bool,
     what: str,
 ) -> tuple[T, str, str | None]:
-    """``run(model, lead)`` with ``settings.llm_model``, then with ``fallback``; returns (result, model, missing
-    primary model or None). ``run`` gives a valid result or None (unusable output) and raises ``AIError``; ``lead``
-    is true for the model that answers for the message (it gets the repair retry).
+    """``run(model, lead)`` with ``settings.llm_model``, then with the fallback model of the moment
+    (``client.fallback(vision=...)``: never one known missing; none -> the primary alone); returns (result, model,
+    missing primary model or None). ``run`` gives a valid result or None (unusable output) and raises ``AIError``;
+    ``lead`` is true for the model that answers for the message (it gets the repair retry).
 
     A paused primary (``client.cooldown_left``) is skipped while the fallback is neither paused nor missing (404):
     the fallback answers alone, and a 404 from it sends the message to the primary after all. Without a result from
     the primary after ``llm_hedge_after_s`` the fallback runs in parallel (not while a ``Retry-After`` of its own
     asks to wait; its pause alone does not stop it: when the primary fails it is asked anyway): the first valid
     result wins and the other call is cancelled (a primary that lost counts towards its pause); errors are resolved
-    by ``_pick`` as if the calls had run one after another. A bad key / no balance from the primary before the hedge
+    by ``_settle`` as if the calls had run one after another. A bad key / no balance from the primary before the hedge
     is raised without asking the fallback.
     """
     primary = settings.llm_model
-    if not fallback or fallback == primary:
+    await client.refresh_models()
+    fallback = client.fallback(vision=vision).model
+    if fallback is None:
         return _pick(await _outcome(run(primary, True)), None, primary, "", what)
     paused = client.cooldown_left(primary)
-    if paused and not client.cooldown_left(fallback) and not client.is_missing(fallback):
+    if paused and not client.cooldown_left(fallback):
         log.info("primary model %s is paused for %d s more, asking %s", primary, paused, fallback)
         stand_in = await _outcome(run(fallback, True))
         if not isinstance(stand_in.error, AIModelNotFound):
@@ -270,7 +281,8 @@ async def _with_fallback[T](
             return _pick(skipped, stand_in, primary, fallback, what)
         # Waiting out the pause would hold every message for minutes while the primary may already work again.
         log.error("fallback model %s not found (%s), asking the paused %s", fallback, stand_in.error, primary)
-        return _pick(await _outcome(run(primary, True)), stand_in, primary, fallback, what)
+        first = await _outcome(run(primary, True))
+        return await _settle(client, run, first, stand_in, primary, fallback, vision=vision, what=what)
 
     hedge_after = 0.0 if client.retry_after_left(fallback) else settings.llm_hedge_after_s
     first_task = asyncio.create_task(_outcome(run(primary, True)))
@@ -295,6 +307,28 @@ async def _with_fallback[T](
             second = await _outcome(run(fallback, False))
     finally:
         await _stop(first_task, second_task)  # only does something when cancelled or on a bug
+    return await _settle(client, run, first, second, primary, fallback, vision=vision, what=what)
+
+
+async def _settle[T](
+    client: ChutesClient,
+    run: Callable[[str, bool], Coroutine[Any, Any, T | None]],
+    first: _Outcome[T],
+    second: _Outcome[T],
+    primary: str,
+    fallback: str,
+    *,
+    vision: bool,
+    what: str,
+) -> tuple[T, str, str | None]:
+    """``_pick`` of the primary's and the fallback's outcomes. When the fallback answered 404 (chutes dropped it in
+    the middle of the message) and the primary has nothing usable either (and no bad key / no balance), the
+    fallback's stand-in (``client.fallback``: the 404 has just marked it missing) is asked once in its place."""
+    if isinstance(second.error, AIModelNotFound) and first.value is None and not _owner_error(first.error):
+        stand_in = client.fallback(vision=vision).model
+        if stand_in is not None and stand_in != fallback:
+            log.error("fallback model %s not found (%s), trying %s", fallback, second.error, stand_in)
+            return _pick(first, await _outcome(run(stand_in, False)), primary, stand_in, what)
     return _pick(first, second, primary, fallback, what)
 
 
@@ -677,7 +711,7 @@ async def answer_query(
             log.warning("answer with %s failed: %s", model, e)
             return None
 
-    answer, _, _ = await _with_fallback(client, settings, run, fallback=settings.llm_fallback_model, what="answer")
+    answer, _, _ = await _with_fallback(client, settings, run, vision=False, what="answer")
     return answer
 
 

@@ -16,6 +16,11 @@ own timeout). A ``Retry-After`` of such an error is kept too (``retry_after_left
 a 404 marks the model missing until it answers (``is_missing``). The client only keeps this state, ``extract`` decides
 what to skip.
 
+Model list: ``GET {base}/models`` (public, cached ``PRICE_TTL``, retried after ``PRICE_RETRY``) gives the prices and
+what each model takes (``ModelInfo``). ``fallback`` picks the fallback model from it: the configured one while chutes
+lists it (or the list is unknown) and it has not answered 404, else a usable stand-in (``llm_fallback_candidates``
+first, then the cheapest), else none.
+
 A call cancelled by its caller (``HEDGE_LOST``: the parallel request of the other model answered first, or a
 shutdown) is recorded with ``ok=False`` and ``error="cancelled: <reason>"``; its tokens and cost only when the answer
 had already arrived (else 0: nothing is known to be billed).
@@ -85,6 +90,34 @@ class AIModelNotFound(AIConfigError):
 
 class AIBadResponse(AIError):
     """The model answered, but the result is unusable (after all retries)."""
+
+
+@dataclass(frozen=True)
+class ModelInfo:
+    """One entry of ``GET {base}/models``."""
+
+    id: str
+    input_modalities: frozenset[str] = frozenset()
+    features: frozenset[str] = frozenset()  # ``supported_features``: "structured_outputs", "json_mode", ...
+    price: tuple[float, float, float] | None = None  # USD per 1M (input, output, cached input); None = not listed
+
+    def usable(self, *, vision: bool = False) -> bool:
+        """Priced, with structured outputs (the extraction schema), and pictures for ``vision``: fit to stand in as a
+        fallback model. Entries without prices or features are announced but not served."""
+        return (
+            self.price is not None
+            and "structured_outputs" in self.features
+            and (not vision or "image" in self.input_modalities)
+        )
+
+
+@dataclass(frozen=True)
+class Fallback:
+    """The fallback model of the moment (``ChutesClient.fallback``)."""
+
+    model: str | None  # asked after / beside the primary; None = the primary works alone
+    gone: str | None = None  # the configured fallback when chutes has dropped it (404, or not in the list): ``model``
+    # is then its stand-in
 
 
 @dataclass
@@ -223,12 +256,14 @@ class ChutesClient:
         # (model, uses json_schema) -> response_format level that worked last time
         self._levels: dict[tuple[str, bool], int] = {}
         self._prices: dict[str, tuple[float, float, float]] = {}  # USD per 1M (input, output, cached input)
+        self._catalog: dict[str, ModelInfo] | None = None  # GET /models; None = never fetched successfully
         self._prices_valid_until: datetime | None = None
         self._prices_lock = asyncio.Lock()
         self._paused_until: dict[str, float] = {}  # model -> time.monotonic() its pause ends
         self._retry_until: dict[str, float] = {}  # model -> time.monotonic() its Retry-After ends (within the pause)
         self._lost_hedges: dict[str, int] = {}  # model -> races lost in a row without an answer
         self._missing: set[str] = set()  # models that answered 404 and have not answered since
+        self._fallbacks: dict[bool, Fallback] = {}  # vision -> the fallback logged last
 
     async def close(self) -> None:
         if self._own_http and self._http is not None and not self._http.closed:
@@ -270,6 +305,57 @@ class ChutesClient:
     def is_missing(self, model: str) -> bool:
         """The model answered 404 (renamed, retired, a typo) and has not answered since."""
         return model in self._missing
+
+    # -- the fallback model -------------------------------------------------------------------------------------
+
+    def listed(self, model: str) -> bool | None:
+        """Whether ``GET /models`` lists the model; None while the list is unknown (never fetched successfully)."""
+        return None if self._catalog is None else model in self._catalog
+
+    def usable(self, model: str, *, vision: bool = False) -> bool:
+        """Listed, priced, with structured outputs (and pictures for ``vision``): ``ModelInfo.usable``. False while
+        the list is unknown."""
+        info = (self._catalog or {}).get(model)
+        return info is not None and info.usable(vision=vision)
+
+    def fallback(self, *, vision: bool = False) -> Fallback:
+        """The fallback model for text (``llm_fallback_model``) or pictures (``vision_fallback_model``), from what
+        is known now (``refresh_models`` brings the list up to date).
+
+        The configured model while chutes lists it (or the list is unknown) and it has not answered 404 since its
+        last answer. Otherwise it is ``gone`` and a stand-in takes its place: the first of ``llm_fallback_candidates``
+        that is usable (``ModelInfo.usable``), not the primary and not missing, else the cheapest such model of the
+        list (input + output price), else none: the primary works alone (also while the list is unknown, since no
+        model is known to be usable then). No fallback configured, or the primary itself: none, and nothing gone.
+        A change of the result is logged.
+        """
+        settings = self._settings
+        configured = (settings.vision_fallback_model if vision else settings.llm_fallback_model).strip()
+        if not configured or configured == settings.llm_model:
+            choice = Fallback(None)
+        elif not self.is_missing(configured) and self.listed(configured) is not False:
+            choice = Fallback(configured)
+        else:
+            choice = Fallback(self._stand_in(configured, vision=vision), gone=configured)
+        if self._fallbacks.get(vision) != choice:
+            self._fallbacks[vision] = choice
+            _log_fallback(choice, vision=vision)
+        return choice
+
+    def _stand_in(self, gone: str, *, vision: bool) -> str | None:
+        def fit(model: str) -> bool:
+            return (
+                model not in (gone, self._settings.llm_model)
+                and not self.is_missing(model)
+                and self.usable(model, vision=vision)
+            )
+
+        for model in self._settings.llm_fallback_candidates:
+            if fit(model):
+                return model
+        listed = (self._catalog or {}).values()
+        cheapest_first = sorted((info.price[0] + info.price[1], info.id) for info in listed if info.price)
+        return next((model for _, model in cheapest_first if fit(model)), None)
 
     def note_lost_hedge(self, model: str) -> None:
         """The model's call was cancelled because the parallel request of the other model answered first. After
@@ -481,7 +567,7 @@ class ChutesClient:
 
     async def _price(self, model: str) -> tuple[float, float, float]:
         """USD per 1M (input, output, cached input) tokens; cached input costs as much as input when not listed."""
-        await self._refresh_prices()
+        await self.refresh_models()
         return self._known_price(model)
 
     def _known_price(self, model: str) -> tuple[float, float, float]:
@@ -492,23 +578,27 @@ class ChutesClient:
             return fallback_in, self._settings.llm_fallback_price_out, fallback_in
         return found
 
-    async def _refresh_prices(self) -> None:
+    async def refresh_models(self) -> None:
+        """Fetch ``GET /models`` (prices and the model list) unless the copy at hand is fresh: ``PRICE_TTL`` after a
+        fetch, ``PRICE_RETRY`` after a failed one (the last good copy is kept meanwhile); a failure is not raised."""
         if self._prices_valid_until is not None and clock.utcnow() < self._prices_valid_until:
             return
         async with self._prices_lock:
             if self._prices_valid_until is not None and clock.utcnow() < self._prices_valid_until:
                 return  # another task refreshed while we waited
             try:
-                prices = await self._fetch_prices()
+                catalog = await self._fetch_models()
             except Exception as e:
                 # Prices only affect accounting: never fail a paid call because the price list is down.
-                log.warning("chutes price list unavailable (%s), using fallback prices", type(e).__name__)
+                log.warning("chutes model list unavailable (%s), using fallback prices", type(e).__name__)
                 self._prices_valid_until = clock.utcnow() + PRICE_RETRY
                 return
-            self._prices = prices
+            self._prices = {model: info.price for model, info in catalog.items() if info.price is not None}
+            if catalog:  # an empty list says nothing about which models exist
+                self._catalog = catalog
             self._prices_valid_until = clock.utcnow() + PRICE_TTL
 
-    async def _fetch_prices(self) -> dict[str, tuple[float, float, float]]:
+    async def _fetch_models(self) -> dict[str, ModelInfo]:
         # The list is public. No key is sent: with a bad key it would answer 401 and break price lookup too.
         async with self._session().get(
             f"{self._base}/models",
@@ -517,23 +607,52 @@ class ChutesClient:
             if resp.status != 200:
                 raise ValueError(f"GET /models -> HTTP {resp.status}")
             data = await resp.json(content_type=None)
-        prices: dict[str, tuple[float, float, float]] = {}
+        catalog: dict[str, ModelInfo] = {}
         for entry in data.get("data") or []:
-            pricing = entry.get("pricing") if isinstance(entry, dict) else None
-            if not isinstance(pricing, dict) or not entry.get("id"):
-                continue
-            p_in = pricing.get("prompt", pricing.get("input"))
-            p_out = pricing.get("completion", pricing.get("output"))
-            try:
-                price_in, price_out = float(p_in), float(p_out)
-            except (TypeError, ValueError):
-                continue
-            try:
-                price_cached = float(pricing["input_cache_read"])
-            except (KeyError, TypeError, ValueError):
-                price_cached = price_in  # not listed: no discount assumed
-            prices[str(entry["id"])] = (price_in, price_out, price_cached)
-        return prices
+            if isinstance(entry, dict) and entry.get("id"):
+                info = _model_info(entry)
+                catalog[info.id] = info
+        return catalog
+
+
+def _model_info(entry: Mapping[str, Any]) -> ModelInfo:
+    return ModelInfo(
+        id=str(entry["id"]),
+        input_modalities=_strings(entry.get("input_modalities")),
+        features=_strings(entry.get("supported_features")),
+        price=_entry_price(entry.get("pricing")),
+    )
+
+
+def _strings(value: Any) -> frozenset[str]:
+    return frozenset(str(v) for v in value) if isinstance(value, list) else frozenset()
+
+
+def _entry_price(pricing: Any) -> tuple[float, float, float] | None:
+    """USD per 1M (input, output, cached input) of a ``pricing`` object; None without usable prices."""
+    if not isinstance(pricing, dict):
+        return None
+    p_in = pricing.get("prompt", pricing.get("input"))
+    p_out = pricing.get("completion", pricing.get("output"))
+    try:
+        price_in, price_out = float(p_in), float(p_out)
+    except (TypeError, ValueError):
+        return None
+    try:
+        price_cached = float(pricing["input_cache_read"])
+    except (KeyError, TypeError, ValueError):
+        price_cached = price_in  # not listed: no discount assumed
+    return price_in, price_out, price_cached
+
+
+def _log_fallback(choice: Fallback, *, vision: bool) -> None:
+    what = "images" if vision else "text"
+    if choice.gone is None:
+        log.info("fallback model for %s: %s", what, choice.model or "none")
+    elif choice.model is not None:
+        log.warning("fallback model %s for %s is gone from chutes.ai, %s stands in", choice.gone, what, choice.model)
+    else:
+        log.warning("fallback model %s for %s is gone from chutes.ai, no usable model stands in", choice.gone, what)
 
 
 def _next_level(level: int, *, has_schema: bool) -> int | None:

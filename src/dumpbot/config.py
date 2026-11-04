@@ -6,8 +6,10 @@ User-editable preferences (timezone, slot times, quiet hours, budget...) live in
 
 from __future__ import annotations
 
-from pydantic import SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from typing import Annotated
+
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from dumpbot.db.engine import normalize_url
 
@@ -17,6 +19,14 @@ from dumpbot.db.engine import normalize_url
 KEEPALIVE_MIN_S = 60.0
 KEEPALIVE_MAX_S = 840.0
 KEEPALIVE_DEFAULT_S = 600.0
+
+# Stand-ins for a fallback model chutes has dropped (``ai.client.ChutesClient.fallback``), most preferred first.
+DEFAULT_FALLBACK_CANDIDATES = (
+    "Qwen/Qwen3.8-27B-TEE",
+    "Qwen/Qwen3.6-27B-TEE",
+    "deepseek-ai/DeepSeek-V4-Flash-0731-TEE",
+    "moonshotai/Kimi-K2.6-TEE",
+)
 
 
 class Settings(BaseSettings):
@@ -35,8 +45,14 @@ class Settings(BaseSettings):
     chutes_api_key: SecretStr
     chutes_base_url: str = "https://llm.chutes.ai/v1"
     llm_model: str = "google/gemma-4-31B-turbo-TEE"  # text + image, structured outputs
-    llm_fallback_model: str = "Qwen/Qwen3-32B-TEE"  # text only
+    llm_fallback_model: str = "Qwen/Qwen3.8-27B-TEE"  # text + image, structured outputs
     vision_fallback_model: str = "Qwen/Qwen3.6-27B-TEE"  # text + image
+    # A fallback model chutes no longer has (404, or not in GET /models) is replaced by the first of these that the
+    # list shows usable (prices, structured outputs; images for VISION_FALLBACK_MODEL), else by the cheapest usable
+    # model. Comma-separated in the environment; empty = straight to the cheapest.
+    llm_fallback_candidates: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: list(DEFAULT_FALLBACK_CANDIDATES)
+    )
     llm_timeout_s: float = 60.0
     # docs/features/iteration-3.md §1. After a 429 / timeout / 5xx a model is skipped this long while its fallback
     # works (in process memory); 0 = never skipped.
@@ -91,6 +107,13 @@ class Settings(BaseSettings):
     @classmethod
     def _asyncpg_driver(cls, value: str) -> str:
         return normalize_url(value)
+
+    @field_validator("llm_fallback_candidates", mode="before")
+    @classmethod
+    def _comma_separated(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        return value
 
     @field_validator("keepalive_interval_s", mode="before")
     @classmethod

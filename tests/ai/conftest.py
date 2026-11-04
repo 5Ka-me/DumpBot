@@ -145,6 +145,26 @@ class FakeChutes:
         """Replace the GET /v1/models response (default: the price snapshot)."""
         self.models_reply = Reply(status=status, body=MODELS_PAYLOAD if body is None else body, delay=delay)
 
+    def set_catalog(self, *entries: dict[str, Any]) -> None:
+        """GET /v1/models lists exactly these entries (``FakeChutes.entry``)."""
+        self.set_models({"object": "list", "data": list(entries)})
+
+    @staticmethod
+    def entry(
+        model: str,
+        price: tuple[float, float] | None = (0.1, 0.4),
+        *,
+        image: bool = False,
+        features: tuple[str, ...] = ("json_mode", "structured_outputs"),
+    ) -> dict[str, Any]:
+        """One GET /v1/models entry: USD per 1M (input, output) or None (``"pricing": null``), pictures or not."""
+        return {
+            "id": model,
+            "pricing": None if price is None else {"prompt": price[0], "completion": price[1]},
+            "input_modalities": ["text", "image"] if image else ["text"],
+            "supported_features": list(features),
+        }
+
     def stt_ok(self, text: str, *, delay: float = 0.0) -> None:
         self.stt_queue.append(Reply(body={"text": text}, delay=delay))
 

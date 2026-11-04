@@ -17,7 +17,8 @@ Errors: ``AIUnavailable`` -> ✍ once (raw ``deferred``) and re-raised so the qu
 notice once a day + ``RetryLater(1 h, count_attempt=False)``; ``AIBadResponse`` (the models answered, nothing usable:
 the same request gives the same result) -> no retries: the message is saved without AI (its text as a note), an
 edit is reported as failed, 😢; Telegram download errors -> ``RetryLater(5 min)``. The fallback model standing in
-for a missing (404) primary -> notice once a day.
+for a missing (404) primary -> notice once a day; a fallback model chutes has dropped -> one notice per stand-in
+(``LLM_FALLBACK_MODEL`` / ``VISION_FALLBACK_MODEL`` to set), or once a week when nothing can stand in.
 
 Related items and checklists (docs/features/iteration-2.md §C): before ``extract()`` up to 5 earlier open items sharing
 a subject word with the message (not a reminder / time word or a common verb) go into the prompt (RELATED CANDIDATES),
@@ -126,6 +127,7 @@ log = logging.getLogger(__name__)
 
 DOWNLOAD_RETRY: Final = timedelta(minutes=5)
 CONFIG_RETRY: Final = timedelta(hours=1)
+NOTICE_WEEK: Final = timedelta(days=7)  # a fallback model nothing can stand in for: reminded this often
 SPLIT_NOW_MAX_AGE: Final = timedelta(hours=1)  # an older press time of a split job is replaced by the run time
 BUDGET_WARN_RATIO: Final = 0.8
 MAX_IMAGES: Final = 4
@@ -765,12 +767,14 @@ async def _process(
 
 
 async def _extract(ctx: AppContext, prefs: Prefs, inp: ExtractInput) -> ExtractOutput:
-    """``extract()``; when the fallback stood in for a missing (404) primary model, or the fallback itself is missing,
-    tell the owner once a day (each)."""
+    """``extract()``; when the fallback stood in for a missing (404) primary model, tell the owner once a day. When
+    the configured fallback model is gone from chutes: once for each model standing in for it (with the setting that
+    pins it), and at most once a week while nothing can."""
     with meter.ai():
         out = await extract(ctx.ai, ctx.settings, inp)
-    day = clock.utcnow().astimezone(prefs.zone).date().isoformat()
+    now = clock.utcnow()
     if out.missing_model:
+        day = now.astimezone(prefs.zone).date().isoformat()
         text = (
             f"⚠️ Модели <code>{views.esc(out.missing_model)}</code> нет на chutes.ai (404), "
             f"пока работаю на запасной <code>{views.esc(out.model)}</code>.\n"
@@ -779,19 +783,52 @@ async def _extract(ctx: AppContext, prefs: Prefs, inp: ExtractInput) -> ExtractO
         await _notice_once(ctx, prefs, f"aimodel:{day}", text)
     if out.missing_fallback:
         setting = "VISION_FALLBACK_MODEL" if inp.images else "LLM_FALLBACK_MODEL"
-        text = (
-            f"⚠️ Запасной модели <code>{views.esc(out.missing_fallback)}</code> нет на chutes.ai (404): "
-            "когда основная занята, подменить её некому.\n"
-            f"Проверь {setting} в .env."
-        )
-        await _notice_once(ctx, prefs, f"aifallback:{out.missing_fallback}:{day}", text)
+        gone = views.esc(out.missing_fallback)
+        if out.fallback_stand_in:
+            stand_in = views.esc(out.fallback_stand_in)
+            text = (
+                f"⚠️ Запасной модели <code>{gone}</code> больше нет на chutes.ai — теперь подстраховывает "
+                f"<code>{stand_in}</code>. Чтобы закрепить, поставь <code>{setting}={stand_in}</code> в настройках "
+                "Render (или .env)."
+            )
+            key = f"aifallback:{setting}:{out.missing_fallback}->{out.fallback_stand_in}"
+            await _notice_once(ctx, prefs, key, text)
+        else:
+            text = (
+                f"⚠️ Запасной модели <code>{gone}</code> нет на chutes.ai (404): "
+                "когда основная занята, подменить её некому.\n"
+                f"Проверь {setting} в .env."
+            )
+            await _notice_weekly(ctx, prefs, f"aifallback-none:{setting}:{out.missing_fallback}:", now, text)
     return out
 
 
 async def _notice_once(ctx: AppContext, prefs: Prefs, key: str, text: str) -> None:
+    """Send the notice unless ``once_keys`` has ``key``. A key settled in this process is not looked up again: a
+    notice that holds for weeks costs no database wait per message on the way to the card."""
+    if key in ctx.noticed:
+        return
     async with ctx.sessionmaker() as session:
         first = await try_once(session, key)
         await session.commit()
+    ctx.noticed.add(key)
+    if first:
+        await _send(ctx, text, prefs=prefs, purpose="notice")
+
+
+async def _notice_weekly(ctx: AppContext, prefs: Prefs, prefix: str, now: datetime, text: str) -> None:
+    """Send the notice unless one went out less than ``NOTICE_WEEK`` ago (``once_keys`` ``{prefix}{UTC date}``);
+    looked up at most once a day per process."""
+    key = f"{prefix}{now.date().isoformat()}"
+    if key in ctx.noticed:
+        return
+    async with ctx.sessionmaker() as session:
+        recent = select(OnceKey.key).where(
+            OnceKey.key.startswith(prefix, autoescape=True), OnceKey.created_at > now - NOTICE_WEEK
+        )
+        first = await session.scalar(recent.limit(1)) is None and await try_once(session, key)
+        await session.commit()
+    ctx.noticed.add(key)
     if first:
         await _send(ctx, text, prefs=prefs, purpose="notice")
 

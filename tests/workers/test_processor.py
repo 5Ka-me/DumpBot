@@ -966,21 +966,77 @@ async def test_missing_primary_model_is_reported_once_a_day_while_the_fallback_w
     assert len(bot.texts) == 2
 
 
-async def test_missing_fallback_model_is_reported_once_a_day(ctx, add_raw, fake_ai, bot, items_of_raw) -> None:
-    # The primary answers; the fallback answered 404 earlier (it would be no help in the next outage).
-    def on_primary(title: str) -> ExtractOutput:
-        extraction = Extraction.model_validate({"items": [{"kind": "idea", "title": title}]})
-        return ExtractOutput(extraction, "google/gemma", "v1", missing_fallback="Qwen/qwen-gone")
+def on_primary(title: str, *, gone: str = "Qwen/qwen-gone", stand_in: str | None = None) -> ExtractOutput:
+    """The primary answered; the configured fallback is gone from chutes (``stand_in`` takes its place, if any)."""
+    extraction = Extraction.model_validate({"items": [{"kind": "idea", "title": title}]})
+    return ExtractOutput(extraction, "google/gemma", "v1", missing_fallback=gone, fallback_stand_in=stand_in)
 
-    raws = [await add_raw("идея раз"), await add_raw("идея два")]
-    fake_ai.push(on_primary("Раз"), on_primary("Два"))
-    for raw in raws:
+
+async def test_a_stand_in_for_a_dropped_fallback_is_reported_once(
+    ctx, add_raw, fake_ai, bot, items_of_raw, frozen, sessionmaker
+) -> None:
+    for days in (0, 0, 1, 30):  # the same stand-in for weeks: one notice, ever
+        frozen.advance(days=days)
+        raw = await add_raw("идея")
+        fake_ai.push(on_primary("Идея", stand_in="Qwen/Qwen3.8-27B-TEE"))
         await processor.handle_message(ctx, {"raw_id": raw.id})
         [item] = await items_of_raw(raw.id)
         assert item.ai_model == "google/gemma"
     [notice] = bot.texts
-    assert "Qwen/qwen-gone" in notice and "LLM_FALLBACK_MODEL" in notice
-    assert [emoji for _, emoji in bot.reactions] == ["👌", "👌"]
+    assert notice == (
+        "⚠️ Запасной модели <code>Qwen/qwen-gone</code> больше нет на chutes.ai — теперь подстраховывает "
+        "<code>Qwen/Qwen3.8-27B-TEE</code>. Чтобы закрепить, поставь "
+        "<code>LLM_FALLBACK_MODEL=Qwen/Qwen3.8-27B-TEE</code> в настройках Render (или .env)."
+    )
+    assert [emoji for _, emoji in bot.reactions] == ["👌"] * 4
+
+    # Not in this process's memory (a restart): the database still knows it was said.
+    ctx.noticed.clear()
+    fake_ai.push(on_primary("Идея", stand_in="Qwen/Qwen3.8-27B-TEE"))
+    await processor.handle_message(ctx, {"raw_id": (await add_raw("идея")).id})
+    assert len(bot.texts) == 1
+
+    # Another stand-in (the first one was dropped too) is news.
+    fake_ai.push(on_primary("Идея", stand_in="deepseek-ai/DeepSeek-V4-Flash-0731-TEE"))
+    await processor.handle_message(ctx, {"raw_id": (await add_raw("идея")).id})
+    assert len(bot.texts) == 2 and "LLM_FALLBACK_MODEL=deepseek-ai/DeepSeek-V4-Flash-0731-TEE" in bot.texts[1]
+
+
+async def test_a_stand_in_for_pictures_names_the_vision_setting(ctx, add_raw, fake_ai, bot) -> None:
+    raw = await add_raw("чек", content_type="photo", file_id="ph-1", mime_type="image/jpeg")
+    bot.files["ph-1"] = b"\xff\xd8JPEG"
+    fake_ai.push(on_primary("Чек", gone="Qwen/Qwen3.6-27B-TEE", stand_in="Qwen/Qwen3.8-27B-TEE"))
+    await processor.handle_message(ctx, {"raw_id": raw.id})
+    [notice] = bot.texts
+    assert "<code>Qwen/Qwen3.6-27B-TEE</code> больше нет" in notice
+    assert "<code>VISION_FALLBACK_MODEL=Qwen/Qwen3.8-27B-TEE</code>" in notice
+
+
+async def test_a_dropped_fallback_nothing_can_stand_in_for_is_reported_once_a_week(
+    ctx, add_raw, fake_ai, bot, items_of_raw, frozen
+) -> None:
+    async def message() -> None:
+        raw = await add_raw("идея")
+        fake_ai.push(on_primary("Идея"))
+        await processor.handle_message(ctx, {"raw_id": raw.id})
+        [item] = await items_of_raw(raw.id)
+        assert item.ai_model == "google/gemma"
+
+    start = frozen.now
+    for hours in (0, 1, 24, 7 * 24 - 1):  # the same day, the next day, an hour short of a week
+        frozen.set(start + timedelta(hours=hours))
+        await message()
+    [notice] = bot.texts
+    assert notice == (
+        "⚠️ Запасной модели <code>Qwen/qwen-gone</code> нет на chutes.ai (404): "
+        "когда основная занята, подменить её некому.\nПроверь LLM_FALLBACK_MODEL в .env."
+    )
+
+    frozen.set(start + timedelta(days=7, minutes=1))  # a week since the notice
+    ctx.noticed.clear()  # (and a restart in between: the database decides)
+    await message()
+    await message()
+    assert len(bot.texts) == 2 and bot.texts[1] == notice
 
 
 # --- unusable AI results (AIBadResponse): no retries ---------------------------------------------------------------

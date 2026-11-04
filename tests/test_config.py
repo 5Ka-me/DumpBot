@@ -1,5 +1,5 @@
 """Settings: DATABASE_URL as hosts hand it out gets the asyncpg driver; the free-hosting switches (MIGRATE_ON_START,
-KEEPALIVE_URL / KEEPALIVE_INTERVAL_S) and their limits."""
+KEEPALIVE_URL / KEEPALIVE_INTERVAL_S) and their limits; the fallback models and their stand-ins."""
 
 from __future__ import annotations
 
@@ -16,7 +16,15 @@ SUPABASE = "postgres.abcdefghijkl:p%40ss%25word@aws-0-eu-central-1.pooler.supaba
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for key in ("DATABASE_URL", "MIGRATE_ON_START", "KEEPALIVE_URL", "KEEPALIVE_INTERVAL_S"):
+    for key in (
+        "DATABASE_URL",
+        "MIGRATE_ON_START",
+        "KEEPALIVE_URL",
+        "KEEPALIVE_INTERVAL_S",
+        "LLM_FALLBACK_MODEL",
+        "VISION_FALLBACK_MODEL",
+        "LLM_FALLBACK_CANDIDATES",
+    ):
         monkeypatch.delenv(key, raising=False)
 
 
@@ -79,3 +87,30 @@ def test_a_malformed_interval_is_still_a_config_error(monkeypatch: pytest.Monkey
     with pytest.raises(ValidationError) as caught:
         make()
     assert [err["loc"] for err in caught.value.errors()] == [("keepalive_interval_s",)]
+
+
+def test_fallback_models_by_default() -> None:
+    settings = make()
+    assert settings.llm_fallback_model == "Qwen/Qwen3.8-27B-TEE"
+    assert settings.vision_fallback_model == "Qwen/Qwen3.6-27B-TEE"
+    assert settings.llm_fallback_candidates == [
+        "Qwen/Qwen3.8-27B-TEE",
+        "Qwen/Qwen3.6-27B-TEE",
+        "deepseek-ai/DeepSeek-V4-Flash-0731-TEE",
+        "moonshotai/Kimi-K2.6-TEE",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("moonshotai/Kimi-K2.6-TEE", ["moonshotai/Kimi-K2.6-TEE"]),
+        (" a/one , b/two,,c/three ", ["a/one", "b/two", "c/three"]),
+        ("", []),
+    ],
+)
+def test_fallback_candidates_from_the_environment_are_comma_separated(
+    monkeypatch: pytest.MonkeyPatch, raw: str, expected: list[str]
+) -> None:
+    monkeypatch.setenv("LLM_FALLBACK_CANDIDATES", raw)
+    assert make().llm_fallback_candidates == expected

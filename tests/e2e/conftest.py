@@ -492,7 +492,8 @@ class FakeChutes:
     """chat/completions answers with the extraction scripted for the prompt's MSG text (``script``), the steps
     scripted for a split prompt's TASK title (``script_split``), or a prose ``answer`` for answer_query prompts.
     ``outage`` (an HTTP status) makes every chat/STT call fail, ``stt_outage`` only the STT chute; ``down`` (models)
-    makes their chat calls answer 503, ``slow`` (model -> seconds) delays their chat answers (until teardown at most).
+    makes their chat calls answer 503, ``gone`` (models) 404, ``slow`` (model -> seconds) delays their chat answers
+    (until teardown at most). ``models`` replaces the entries of GET /v1/models.
     ``/local/transcribe`` is the local Whisper service (no key, ``local_transcripts``)."""
 
     scripts: dict[str, Script] = field(default_factory=dict)
@@ -504,7 +505,9 @@ class FakeChutes:
     outage: int | None = None
     stt_outage: int | None = None
     down: set[str] = field(default_factory=set)
+    gone: set[str] = field(default_factory=set)
     slow: dict[str, float] = field(default_factory=dict)
+    models: list[dict[str, Any]] | None = None
     released: asyncio.Event = field(default_factory=asyncio.Event)  # set on teardown: slow answers end at once
     local_transcripts: dict[bytes, str] = field(default_factory=dict)
     local_requests: list[dict[str, Any]] = field(default_factory=list)
@@ -553,6 +556,9 @@ class FakeChutes:
             self.failed_calls += 1
             text = '{"detail":"No instances available (yet) for chute"}'
             return web.Response(status=self.outage or 503, text=text)
+        if req.model in self.gone:
+            self.failed_calls += 1
+            return web.Response(status=404, text='{"detail":"model not found"}')
         if req.model in self.slow:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self.released.wait(), self.slow[req.model])
@@ -592,16 +598,14 @@ class FakeChutes:
         return web.Response(text=self.pages[name], content_type="text/html", charset="utf-8")
 
     async def _models(self, request: web.Request) -> web.Response:
-        return web.json_response(
-            {
-                "object": "list",
-                "data": [
-                    {"id": PRIMARY, "pricing": {"prompt": 0.12, "completion": 0.37}},
-                    {"id": FALLBACK, "pricing": {"prompt": 0.104, "completion": 0.416}},
-                    {"id": VISION_FALLBACK, "pricing": {"prompt": 0.30, "completion": 2.00}},
-                ],
-            }
-        )
+        data = self.models
+        if data is None:
+            data = [
+                {"id": PRIMARY, "pricing": {"prompt": 0.12, "completion": 0.37}},
+                {"id": FALLBACK, "pricing": {"prompt": 0.104, "completion": 0.416}},
+                {"id": VISION_FALLBACK, "pricing": {"prompt": 0.30, "completion": 2.00}},
+            ]
+        return web.json_response({"object": "list", "data": data})
 
     async def _stt(self, request: web.Request) -> web.Response:
         if not self._authorized(request):

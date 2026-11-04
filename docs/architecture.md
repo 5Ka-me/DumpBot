@@ -75,7 +75,7 @@ Mini App ([iteration-2.md, D](features/iteration-2.md), [miniapp-api.md](feature
 
 | Тема | Решение |
 |---|---|
-| ИИ | chutes.ai, OpenAI-совместимый `POST {base}/chat/completions` через **aiohttp** (без openai SDK). Основная модель `google/gemma-4-31B-turbo-TEE` (текст+картинки, structured outputs, $0.12/$0.37 за 1M). Запасные: `Qwen/Qwen3-32B-TEE` (текст), `Qwen/Qwen3.6-27B-TEE` (картинки). ID — в `.env`. |
+| ИИ | chutes.ai, OpenAI-совместимый `POST {base}/chat/completions` через **aiohttp** (без openai SDK). Основная модель `google/gemma-4-31B-turbo-TEE` (текст+картинки, structured outputs, $0.12/$0.37 за 1M). Запасные: `Qwen/Qwen3.8-27B-TEE` (текст), `Qwen/Qwen3.6-27B-TEE` (картинки); убранную chutes запасную подменяет годная модель из `LLM_FALLBACK_CANDIDATES` (§4.5 `fallback`). ID — в `.env`. |
 | Structured output | `response_format={"type":"json_schema","json_schema":{"name":..,"schema":..,"strict":true}}`; ответ **всегда** валидируется Pydantic (слишком длинные строки/списки обрезаются, а не отвергаются); при ошибке — 1 повтор с текстом ошибки, затем запасная модель; ответ, обрезанный по max_tokens, — 1 повтор с большим лимитом. Если API отверг json_schema (400) — повтор с `{"type":"json_object"}`. Thinking выключаем: `chat_template_kwargs={"enable_thinking": false}`; `<think>…</think>` вырезаем из ответа на всякий случай. |
 | Голос | Community-chute AudioDojo: `POST https://vonkaiser-audiodojo.chutes.ai/stt/whisper`, JSON `{"audio_b64", "language"?, "return_timestamps": false}` → `{"text"}`. URL в конфиге. Опционально ffmpeg → WAV (`STT_CONVERT_WAV`). Недоступен → retry-очередь. Итерация 2: локальный Whisper (`LOCAL_STT_URL`) — запасной или основной по `Prefs.stt_mode` (`auto`/`local`/`chutes`), бесплатный. |
 | Картинки | Отправляются в vision-модель **в том же вызове**, что и разбор: модель возвращает `image.text` (OCR) + `image.description` + items. |
@@ -384,6 +384,17 @@ class ChutesClient:
         до своего llm_timeout_s."""
     def is_missing(self, model: str) -> bool
         """Модель ответила 404 и с тех пор не отвечала 200."""
+    async def refresh_models(self) -> None
+        """GET {base}/models (тот же запрос, что для цен; кэш 6 ч, после ошибки — повтор через 10 мин, последний
+        удачный список остаётся): цены и ModelInfo(id, input_modalities, features=supported_features, price)."""
+    def listed(self, model: str) -> bool | None      # есть ли в списке; None — список ещё ни разу не получен
+    def usable(self, model: str, *, vision: bool = False) -> bool
+        """В списке, есть цена и "structured_outputs" (для vision — ещё "image" в input_modalities)."""
+    def fallback(self, *, vision: bool = False) -> Fallback   # Fallback(model: str | None, gone: str | None)
+        """Запасная модели сейчас: настроенная (llm_fallback_model / vision_fallback_model), если она в списке (или
+        список неизвестен) и не 404; иначе gone=настроенная, а model — первая usable из llm_fallback_candidates (не
+        основная, не 404), иначе самая дешёвая usable (вход + выход), иначе None (основная одна; так же, пока
+        список неизвестен). Смена результата пишется в лог: настроенная — INFO, подмена или «нечем» — WARNING."""
 ```
 
 ### 4.6 ai/stt.py  [ai]
@@ -482,6 +493,8 @@ class ExtractOutput:
     model: str
     prompt_version: str
     missing_model: str | None = None   # основная модель ответила 404, результат дала запасная (model)
+    missing_fallback: str | None = None   # настроенной запасной нет на chutes (404 или нет в списке) …
+    fallback_stand_in: str | None = None  # … и её подменяет эта модель (None — нечем)
 
 async def extract(client: ChutesClient, settings: Settings, inp: ExtractInput) -> ExtractOutput
     """Основная модель (vision-модель = settings.llm_model, если есть картинки) → валидация → при ValidationError
@@ -498,8 +511,11 @@ async def extract(client: ChutesClient, settings: Settings, inp: ExtractInput) -
     не мешает, только её действующий Retry-After: client.retry_after_left): первый валидный результат выигрывает,
     второй вызов отменяется (Task.cancel(HEDGE_LOST)) и дожидается записи в ai_usage; проигравшая основная —
     client.note_lost_hedge (две гонки подряд → пауза); без валидного результата ошибки разрешаются как в
-    последовательной лестнице. llm_hedge_after_s=0 / llm_cooldown_s=0 — выключено. ExtractOutput.missing_fallback —
-    запасная известна как 404 (процессор раз в день пишет владельцу).
+    последовательной лестнице. llm_hedge_after_s=0 / llm_cooldown_s=0 — выключено.
+    Запасная — client.fallback() после client.refresh_models(): модель, известную как 404, не спрашивают ни
+    параллельно, ни после ошибки основной. 404 запасной посреди сообщения, а годного ответа основной нет (и это не
+    401/402/403) → один раз спрашиваем её подмену (_settle). ExtractOutput.missing_fallback / fallback_stand_in →
+    процессор пишет владельцу.
     force_query → intent принудительно query; reply_item → intent принудительно edit (edit.target=None)."""
 
 async def answer_query(client: ChutesClient, settings: Settings, question: str, rows: list[dict],
@@ -1038,7 +1054,12 @@ temperature 0 и фиксированный seed — повтор дал бы т
 `done`, ответ «😢 Не смог обработать сообщение — оно сохранено…» + реакция 😢. Для `clarify` записи первого разбора
 остаются как есть (тот же ответ + 😢); для `edit`/`edit_time` — сразу «😢 Не смог применить изменение…», raw `failed`.
 `ExtractOutput.missing_model` (основная модель 404, ответила запасная) → уведомление «модели X нет, работаю на
-запасной» один раз в сутки (once_key `aimodel:YYYY-MM-DD`), обработка продолжается.
+запасной» один раз в сутки (once_key `aimodel:YYYY-MM-DD`), обработка продолжается. `ExtractOutput.missing_fallback`
+(запасную убрали с chutes) с `fallback_stand_in` → «⚠️ Запасной модели X больше нет на chutes.ai — теперь
+подстраховывает Y. Чтобы закрепить, поставь LLM_FALLBACK_MODEL=Y…» (`VISION_FALLBACK_MODEL` для картинок) один раз на
+пару (once_key `aifallback:{SETTING}:{X}->{Y}`); без подмены — «подменить её некому» не чаще раза в 7 дней (once_key
+`aifallback-none:{SETTING}:{X}:YYYY-MM-DD`, проверка по created_at). Решённые в процессе ключи помнит
+`AppContext.noticed`: подмена, живущая неделями, не стоит обращения к БД на каждое сообщение.
 
 Итерация 4, §7 — скорость: путь «задача взята → карточка» на Render упирается в ~150 мс на обращение к Supabase.
 Текстовое сообщение с временем — 6 ожиданий БД (было ~50, `tests/e2e/test_e2e_speed.py` с прокси-задержкой):
