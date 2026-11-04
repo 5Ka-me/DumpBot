@@ -158,6 +158,7 @@ async def test_fallback_used_for_other_reasons_reports_no_missing_model(fake, cl
 
 
 async def test_both_models_not_found_is_a_config_error(fake, client, settings):
+    fake.no_stand_in()
     fake.chat_error(404, NOT_FOUND)
     fake.chat_error(404, "No matching cord found!")
     with pytest.raises(AIModelNotFound) as ei:
@@ -180,6 +181,7 @@ async def test_primary_not_found_without_fallback_is_a_config_error(fake, make_s
 
 async def test_paid_primary_answers_and_missing_fallback_are_not_a_config_error(fake, client, settings):
     # A config error would retry the job hourly forever, paying for both primary calls every time.
+    fake.no_stand_in()
     fake.chat_ok("garbage")
     fake.chat_ok("garbage again")
     fake.chat_error(404, NOT_FOUND)
@@ -389,6 +391,7 @@ async def test_answer_query_uses_fallback_when_primary_not_found(fake, client, s
 async def test_answer_query_with_missing_fallback_raises_the_primarys_error(
     fake, client, settings, warsaw, primary, exc
 ):
+    fake.no_stand_in()
     status, body = primary
     if status == 200:
         fake.chat_ok(body)

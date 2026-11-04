@@ -73,7 +73,7 @@ import aiohttp
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import InlineKeyboardMarkup
 from pydantic import ValidationError
-from sqlalchemy import Select, case, exists, select, update
+from sqlalchemy import Select, case, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
@@ -104,7 +104,7 @@ from dumpbot.services.ingest import (
     UNHEARD_KEY,
     rejected_transcript,
 )
-from dumpbot.workers.jobs import BUDGET_REASON, Handler, RetryLater, describe_error, enqueue, try_once
+from dumpbot.workers.jobs import BUDGET_REASON, Handler, RetryLater, describe_error, enqueue, forget_once, try_once
 from dumpbot.workers.jobs import WATCH_NAME as JOBS_WATCH
 
 __all__ = [
@@ -795,9 +795,9 @@ async def _extract(ctx: AppContext, prefs: Prefs, inp: ExtractInput) -> ExtractO
             await _notice_once(ctx, prefs, key, text)
         else:
             text = (
-                f"⚠️ Запасной модели <code>{gone}</code> нет на chutes.ai (404): "
-                "когда основная занята, подменить её некому.\n"
-                f"Проверь {setting} в .env."
+                f"⚠️ Запасной модели <code>{gone}</code> больше нет на chutes.ai, а годной замены в списке chutes "
+                "нет: пока основная занята, сообщения ждут её.\n"
+                f"Выбери модель на chutes.ai и поставь её в <code>{setting}</code> в настройках Render (или .env)."
             )
             await _notice_weekly(ctx, prefs, f"aifallback-none:{setting}:{out.missing_fallback}:", now, text)
     return out
@@ -805,32 +805,48 @@ async def _extract(ctx: AppContext, prefs: Prefs, inp: ExtractInput) -> ExtractO
 
 async def _notice_once(ctx: AppContext, prefs: Prefs, key: str, text: str) -> None:
     """Send the notice unless ``once_keys`` has ``key``. A key settled in this process is not looked up again: a
-    notice that holds for weeks costs no database wait per message on the way to the card."""
+    notice that holds for weeks costs no database wait per message on the way to the card. A notice that could not
+    be sent is not marked: the next message tries again."""
     if key in ctx.noticed:
         return
     async with ctx.sessionmaker() as session:
         first = await try_once(session, key)
         await session.commit()
+    if first and not await _send_notice(ctx, prefs, key, text):
+        return
     ctx.noticed.add(key)
-    if first:
-        await _send(ctx, text, prefs=prefs, purpose="notice")
 
 
 async def _notice_weekly(ctx: AppContext, prefs: Prefs, prefix: str, now: datetime, text: str) -> None:
-    """Send the notice unless one went out less than ``NOTICE_WEEK`` ago (``once_keys`` ``{prefix}{UTC date}``);
-    looked up at most once a day per process."""
-    key = f"{prefix}{now.date().isoformat()}"
-    if key in ctx.noticed:
+    """Send the notice unless one went out less than ``NOTICE_WEEK`` ago (``once_keys`` ``{prefix}{UTC date}``). The
+    process keeps when the next one is due (``AppContext.notice_due``) and looks nothing up before that."""
+    due = ctx.notice_due.get(prefix)
+    if due is not None and now < due:
         return
     async with ctx.sessionmaker() as session:
-        recent = select(OnceKey.key).where(
-            OnceKey.key.startswith(prefix, autoescape=True), OnceKey.created_at > now - NOTICE_WEEK
+        last = await session.scalar(
+            select(func.max(OnceKey.created_at)).where(OnceKey.key.startswith(prefix, autoescape=True))
         )
-        first = await session.scalar(recent.limit(1)) is None and await try_once(session, key)
+        if last is not None and now - last < NOTICE_WEEK:
+            ctx.notice_due[prefix] = last + NOTICE_WEEK
+            return
+        key = f"{prefix}{now.date().isoformat()}"
+        first = await try_once(session, key)
         await session.commit()
-    ctx.noticed.add(key)
-    if first:
-        await _send(ctx, text, prefs=prefs, purpose="notice")
+    # Not first: another process sent it just now, the next message reads when.
+    if first and await _send_notice(ctx, prefs, key, text):
+        ctx.notice_due[prefix] = now + NOTICE_WEEK
+
+
+async def _send_notice(ctx: AppContext, prefs: Prefs, key: str, text: str) -> bool:
+    """Send a notice whose ``once_keys`` marker ``key`` is set; when it cannot be sent, remove the marker (the next
+    message tries again, as the scheduler does for a digest). True if it was sent."""
+    if await _send(ctx, text, prefs=prefs, purpose="notice") is not None:
+        return True
+    async with ctx.sessionmaker() as session:
+        await forget_once(session, key)
+        await session.commit()
+    return False
 
 
 async def _dispatch(

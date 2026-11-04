@@ -9,10 +9,11 @@ too -> ``AIUnavailable``. A 404 from the fallback never turns a paid primary ans
 ``AIBadResponse``. Images route to vision-capable models (``llm_model`` / ``vision_fallback_model``).
 
 The fallback model is the one of the moment (``ChutesClient.fallback``, after ``refresh_models``): the configured
-model while chutes has it, else a usable stand-in, else none (the primary alone). A model known to answer 404 is never
-asked as the fallback. When the fallback answers 404 in the middle of a message and the primary has nothing usable
-either, the new stand-in (if any) is asked once in its place (``_settle``); ``ExtractOutput.missing_fallback`` /
-``fallback_stand_in`` let the processor tell the owner.
+model while chutes has it, else a usable stand-in, else none (the primary alone). A model known to answer 404 is not
+asked as the fallback until a fresh model list offers it again. When the fallback answers 404 in the middle of a
+message and the primary has nothing usable either, the new stand-in (if any) is asked once in its place (``_settle``);
+``ExtractOutput.missing_fallback`` / ``fallback_stand_in`` let the processor tell the owner once the fallback is gone
+for sure (``Fallback.certain``).
 
 Fast switch to the fallback (docs/features/iteration-3.md §1), for ``extract``, ``split_steps`` and ``answer_query``:
 - a primary model on pause (``ChutesClient.cooldown_left``: a 408 / 429 / 5xx / timeout, or ``LOST_HEDGES_TO_PAUSE``
@@ -117,7 +118,8 @@ class ExtractOutput:
     model: str
     prompt_version: str
     missing_model: str | None = None  # the primary model answered 404: ``model`` is the fallback
-    # The configured fallback model is gone from chutes (404, or not in GET /models; ``ChutesClient.fallback``) ...
+    # The configured fallback model is gone from chutes for good (``Fallback.certain``: not offered by GET /models, or
+    # 404 again after a fresh list still offered it; ``ChutesClient.fallback``) ...
     missing_fallback: str | None = None
     fallback_stand_in: str | None = None  # ... and this model stands in for it (None: nothing can)
 
@@ -163,7 +165,7 @@ async def extract(client: ChutesClient, settings: Settings, inp: ExtractInput) -
     )
     out = _output(ext, inp, model, missing_model=missing)
     fallback = client.fallback(vision=vision)
-    if fallback.gone is not None:
+    if fallback.gone is not None and fallback.certain:  # one 404, or no model list yet: maybe back with the next list
         out.missing_fallback, out.fallback_stand_in = fallback.gone, fallback.model
     return out
 

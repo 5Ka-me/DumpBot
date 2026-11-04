@@ -1,6 +1,7 @@
 """End-to-end: chutes drops the fallback model (``LLM_FALLBACK_MODEL`` here is ``Qwen/Qwen3-32B-TEE``). The model
 list (GET /v1/models) no longer has it, or it answers 404 in the middle of a message: a usable model from
-``LLM_FALLBACK_CANDIDATES`` stands in, the dropped one is never asked again, and the owner hears about it once.
+``LLM_FALLBACK_CANDIDATES`` stands in, the dropped one is not asked again (while the list still has it: once per list
+fetch), and the owner hears about it once, when it is gone for sure.
 Harness: conftest.py (``e2e``); reference time Tue 2026-10-06 10:12 Europe/Warsaw.
 """
 
@@ -81,4 +82,14 @@ async def test_a_fallback_answering_404_hands_the_message_to_its_stand_in(e2e: A
     # Message 1: the primary 503, the fallback 404, its stand-in answers. Message 2: the primary is paused, the
     # stand-in answers alone.
     assert [r.model for r in e2e.ai.extraction_requests()] == [PRIMARY, FALLBACK, STAND_IN, STAND_IN]
+    assert notices(e2e) == []  # chutes still lists it: one 404 may pass (a chute being redeployed)
+
+    # The next model list (6 h later) still lists it: it is asked once more, answers 404 again, and is gone for sure.
+    e2e.clock.advance(hours=7)
+    e2e.ai.script("Сдать отчёт", task("Сдать отчёт"))
+    await e2e.card_for(e2e.tg.push_message("Сдать отчёт"))
+    await e2e.idle()
+    assert (await e2e.item("Сдать отчёт")).ai_model == STAND_IN
+    # The primary is still paused: the fallback stands in for it, its 404 hands over to the primary, then the stand-in.
+    assert [r.model for r in e2e.ai.extraction_requests()][4:] == [FALLBACK, PRIMARY, STAND_IN]
     assert notices(e2e) == [NOTICE]

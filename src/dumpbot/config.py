@@ -20,7 +20,8 @@ KEEPALIVE_MIN_S = 60.0
 KEEPALIVE_MAX_S = 840.0
 KEEPALIVE_DEFAULT_S = 600.0
 
-# Stand-ins for a fallback model chutes has dropped (``ai.client.ChutesClient.fallback``), most preferred first.
+# Stand-ins for a fallback model chutes has dropped (``ai.client.ChutesClient.fallback``), most preferred first among
+# models with the same JSON support (structured outputs, then JSON mode; in November 2026 only Qwen3.8 has the former).
 DEFAULT_FALLBACK_CANDIDATES = (
     "Qwen/Qwen3.8-27B-TEE",
     "Qwen/Qwen3.6-27B-TEE",
@@ -48,8 +49,8 @@ class Settings(BaseSettings):
     llm_fallback_model: str = "Qwen/Qwen3.8-27B-TEE"  # text + image, structured outputs
     vision_fallback_model: str = "Qwen/Qwen3.6-27B-TEE"  # text + image
     # A fallback model chutes no longer has (404, or not in GET /models) is replaced by the first of these that the
-    # list shows usable (prices, structured outputs; images for VISION_FALLBACK_MODEL), else by the cheapest usable
-    # model. Comma-separated in the environment; empty = straight to the cheapest.
+    # list shows usable (priced; images for VISION_FALLBACK_MODEL), structured outputs first, then JSON mode; else by
+    # the cheapest usable model, in the same order. Comma-separated in the environment; empty = straight to the list.
     llm_fallback_candidates: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: list(DEFAULT_FALLBACK_CANDIDATES)
     )

@@ -7,7 +7,7 @@ from decimal import Decimal
 
 import pytest
 from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
-from aiogram.methods import GetFile
+from aiogram.methods import GetFile, SendMessage
 from sqlalchemy import select
 
 from dumpbot.ai.client import AIBadResponse, AIConfigError, AIUnavailable
@@ -1015,7 +1015,8 @@ async def test_a_stand_in_for_pictures_names_the_vision_setting(ctx, add_raw, fa
 async def test_a_dropped_fallback_nothing_can_stand_in_for_is_reported_once_a_week(
     ctx, add_raw, fake_ai, bot, items_of_raw, frozen
 ) -> None:
-    async def message() -> None:
+    async def message(at: datetime) -> None:
+        frozen.set(at)
         raw = await add_raw("идея")
         fake_ai.push(on_primary("Идея"))
         await processor.handle_message(ctx, {"raw_id": raw.id})
@@ -1024,19 +1025,46 @@ async def test_a_dropped_fallback_nothing_can_stand_in_for_is_reported_once_a_we
 
     start = frozen.now
     for hours in (0, 1, 24, 7 * 24 - 1):  # the same day, the next day, an hour short of a week
-        frozen.set(start + timedelta(hours=hours))
-        await message()
+        await message(start + timedelta(hours=hours))
     [notice] = bot.texts
     assert notice == (
-        "⚠️ Запасной модели <code>Qwen/qwen-gone</code> нет на chutes.ai (404): "
-        "когда основная занята, подменить её некому.\nПроверь LLM_FALLBACK_MODEL в .env."
+        "⚠️ Запасной модели <code>Qwen/qwen-gone</code> больше нет на chutes.ai, а годной замены в списке chutes нет: "
+        "пока основная занята, сообщения ждут её.\n"
+        "Выбери модель на chutes.ai и поставь её в <code>LLM_FALLBACK_MODEL</code> в настройках Render (или .env)."
     )
 
-    frozen.set(start + timedelta(days=7, minutes=1))  # a week since the notice
-    ctx.noticed.clear()  # (and a restart in between: the database decides)
+    # A week since the notice, in the same process: the next one is due then, not on the next UTC day.
+    await message(start + timedelta(days=7, minutes=1))
+    await message(start + timedelta(days=7, hours=15))
+    assert bot.texts == [notice, notice]
+
+    # A restart an hour before the next one: the database tells when it is due, and it comes on time.
+    ctx.notice_due.clear()
+    await message(start + timedelta(days=14, minutes=-59))
+    assert len(bot.texts) == 2
+    await message(start + timedelta(days=14, minutes=2))
+    assert bot.texts == [notice, notice, notice]
+
+
+@pytest.mark.parametrize("stand_in", ["Qwen/Qwen3.8-27B-TEE", None])
+async def test_a_notice_that_could_not_be_sent_goes_out_with_the_next_message(
+    ctx, add_raw, fake_ai, bot, frozen, stand_in
+) -> None:
+    async def message() -> None:
+        fake_ai.push(on_primary("Идея", stand_in=stand_in))
+        await processor.handle_message(ctx, {"raw_id": (await add_raw("идея")).id})
+
+    bot.fail("send_message", TelegramNetworkError(method=SendMessage(chat_id=1, text="x"), message="timeout"))
     await message()
+    frozen.advance(hours=1)
     await message()
-    assert len(bot.texts) == 2 and bot.texts[1] == notice
+    assert len(bot.texts) == 2 and bot.texts[0] == bot.texts[1]  # the failed try, then the notice
+
+    frozen.advance(days=1)
+    ctx.noticed.clear()  # a restart: the database knows it went out
+    ctx.notice_due.clear()
+    await message()
+    assert len(bot.texts) == 2
 
 
 # --- unusable AI results (AIBadResponse): no retries ---------------------------------------------------------------

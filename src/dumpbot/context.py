@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from functools import cached_property
 from typing import TYPE_CHECKING, Final
 
@@ -49,6 +50,8 @@ class AppContext:
     reacting: dict[int, asyncio.Task[None]] = field(default_factory=dict, init=False, repr=False, compare=False)
     # ``once_keys`` of owner notices this process has settled (sent, or found sent): not looked up again.
     noticed: set[str] = field(default_factory=set, init=False, repr=False, compare=False)
+    # Notices repeated at most once in a while, by ``once_keys`` prefix: when the next one is due (no lookup before).
+    notice_due: dict[str, datetime] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     @cached_property
     def autocommit(self) -> async_sessionmaker[AsyncSession]:

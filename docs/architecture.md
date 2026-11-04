@@ -383,18 +383,24 @@ class ChutesClient:
         подряд (без ответа модели между ними) → пауза, как после таймаута: зависшая модель иначе никогда не доходит
         до своего llm_timeout_s."""
     def is_missing(self, model: str) -> bool
-        """Модель ответила 404 и с тех пор не отвечала 200."""
+        """Модель ответила 404 и с тех пор не отвечала 200, и список, полученный после 404, её не вернул."""
     async def refresh_models(self) -> None
         """GET {base}/models (тот же запрос, что для цен; кэш 6 ч, после ошибки — повтор через 10 мин, последний
-        удачный список остаётся): цены и ModelInfo(id, input_modalities, features=supported_features, price)."""
+        удачный список остаётся): цены и ModelInfo(id, input_modalities, features=supported_features, price).
+        Модель, ответившая 404 до этого запроса, но в новом списке с ценой, снова не missing (404 бывает временным:
+        chute перезапускают); по-настоящему убранная стоит одного лишнего 404 за список."""
     def listed(self, model: str) -> bool | None      # есть ли в списке; None — список ещё ни разу не получен
     def usable(self, model: str, *, vision: bool = False) -> bool
-        """В списке, есть цена и "structured_outputs" (для vision — ещё "image" в input_modalities)."""
-    def fallback(self, *, vision: bool = False) -> Fallback   # Fallback(model: str | None, gone: str | None)
+        """В списке и есть цена (для vision — ещё "image" в input_modalities). Structured outputs / JSON mode —
+        не условие, а порядок (ModelInfo.json_rank): клиент сам спускается json_schema → json_object → plain на 400."""
+    def fallback(self, *, vision: bool = False) -> Fallback   # Fallback(model, gone, certain)
         """Запасная модели сейчас: настроенная (llm_fallback_model / vision_fallback_model), если она в списке (или
-        список неизвестен) и не 404; иначе gone=настроенная, а model — первая usable из llm_fallback_candidates (не
-        основная, не 404), иначе самая дешёвая usable (вход + выход), иначе None (основная одна; так же, пока
-        список неизвестен). Смена результата пишется в лог: настроенная — INFO, подмена или «нечем» — WARNING."""
+        список неизвестен) и не missing; иначе gone=настроенная, а model — из usable llm_fallback_candidates (не
+        основная, не missing) первая с лучшим json_rank (structured outputs → JSON mode → без них), иначе из usable
+        всего списка лучшая по (json_rank, вход + выход), иначе None (основная одна; так же, пока список неизвестен).
+        certain — убрана наверняка: список её не предлагает (нет в нём или нет цены) или она снова ответила 404
+        после свежего списка; иначе (один 404, или список неизвестен) — до следующего списка, владельцу не пишем.
+        Смена результата пишется в лог: настроенная — INFO, подмена или «нечем» — WARNING."""
 ```
 
 ### 4.6 ai/stt.py  [ai]
@@ -513,9 +519,9 @@ async def extract(client: ChutesClient, settings: Settings, inp: ExtractInput) -
     client.note_lost_hedge (две гонки подряд → пауза); без валидного результата ошибки разрешаются как в
     последовательной лестнице. llm_hedge_after_s=0 / llm_cooldown_s=0 — выключено.
     Запасная — client.fallback() после client.refresh_models(): модель, известную как 404, не спрашивают ни
-    параллельно, ни после ошибки основной. 404 запасной посреди сообщения, а годного ответа основной нет (и это не
-    401/402/403) → один раз спрашиваем её подмену (_settle). ExtractOutput.missing_fallback / fallback_stand_in →
-    процессор пишет владельцу.
+    параллельно, ни после ошибки основной (до следующего списка, который её ещё предлагает). 404 запасной посреди
+    сообщения, а годного ответа основной нет (и это не 401/402/403) → один раз спрашиваем её подмену (_settle).
+    ExtractOutput.missing_fallback / fallback_stand_in — только при Fallback.certain → процессор пишет владельцу.
     force_query → intent принудительно query; reply_item → intent принудительно edit (edit.target=None)."""
 
 async def answer_query(client: ChutesClient, settings: Settings, question: str, rows: list[dict],
@@ -1055,11 +1061,13 @@ temperature 0 и фиксированный seed — повтор дал бы т
 остаются как есть (тот же ответ + 😢); для `edit`/`edit_time` — сразу «😢 Не смог применить изменение…», raw `failed`.
 `ExtractOutput.missing_model` (основная модель 404, ответила запасная) → уведомление «модели X нет, работаю на
 запасной» один раз в сутки (once_key `aimodel:YYYY-MM-DD`), обработка продолжается. `ExtractOutput.missing_fallback`
-(запасную убрали с chutes) с `fallback_stand_in` → «⚠️ Запасной модели X больше нет на chutes.ai — теперь
+(запасную убрали с chutes наверняка) с `fallback_stand_in` → «⚠️ Запасной модели X больше нет на chutes.ai — теперь
 подстраховывает Y. Чтобы закрепить, поставь LLM_FALLBACK_MODEL=Y…» (`VISION_FALLBACK_MODEL` для картинок) один раз на
-пару (once_key `aifallback:{SETTING}:{X}->{Y}`); без подмены — «подменить её некому» не чаще раза в 7 дней (once_key
-`aifallback-none:{SETTING}:{X}:YYYY-MM-DD`, проверка по created_at). Решённые в процессе ключи помнит
-`AppContext.noticed`: подмена, живущая неделями, не стоит обращения к БД на каждое сообщение.
+пару (once_key `aifallback:{SETTING}:{X}->{Y}`); без подмены — «…больше нет на chutes.ai, а годной замены в списке
+chutes нет…» не чаще раза в 7 дней (once_key `aifallback-none:{SETTING}:{X}:YYYY-MM-DD`, проверка по последнему
+created_at). Решённые в процессе ключи помнит `AppContext.noticed`, а срок следующего недельного напоминания —
+`AppContext.notice_due`: подмена, живущая неделями, не стоит обращения к БД на каждое сообщение. Уведомление, которое
+не удалось отправить, не помечается (`forget_once`): его отправит следующее сообщение.
 
 Итерация 4, §7 — скорость: путь «задача взята → карточка» на Render упирается в ~150 мс на обращение к Supabase.
 Текстовое сообщение с временем — 6 ожиданий БД (было ~50, `tests/e2e/test_e2e_speed.py` с прокси-задержкой):

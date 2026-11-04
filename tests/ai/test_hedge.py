@@ -465,6 +465,7 @@ async def test_fallback_standing_in_for_a_paused_primary_gets_the_repair_retry(f
 
 
 async def test_missing_fallback_sends_the_message_to_the_paused_primary(fake, client, settings):
+    fake.no_stand_in()
     fake.chat_error(503, UNAVAILABLE, model=GEMMA)
     fake.chat_error(404, NOT_FOUND, model=QWEN)
     with pytest.raises(AIUnavailable):
@@ -477,7 +478,8 @@ async def test_missing_fallback_sends_the_message_to_the_paused_primary(fake, cl
     out = await extract(client, settings, make_input())
 
     assert fake.chat_models == [GEMMA]  # a fallback known to be missing is not skipped to
-    assert (out.model, out.missing_model, out.missing_fallback) == (GEMMA, None, QWEN)
+    # chutes still lists it: maybe back with the next list, so no word to the owner yet (tests/ai/test_fallback_heal.py)
+    assert (out.model, out.missing_model, out.missing_fallback) == (GEMMA, None, None)
     assert client.cooldown_left(GEMMA) == 0
 
 
@@ -492,11 +494,12 @@ async def test_fallback_found_missing_while_standing_in_hands_back_to_the_primar
     out = await extract(client, settings, make_input())
 
     assert fake.chat_models == [QWEN, GEMMA]
-    assert (out.model, out.missing_fallback) == (GEMMA, QWEN)
+    assert out.model == GEMMA and client.is_missing(QWEN)
     assert out.extraction.items[0].title == "Позвонить маме"
 
 
 async def test_missing_fallback_and_failing_primary_leave_it_to_the_queue(fake, client, settings):
+    fake.no_stand_in()
     fake.chat_error(503, UNAVAILABLE, model=GEMMA)
     fake.chat_json(GOOD, model=QWEN)
     await extract(client, settings, make_input())

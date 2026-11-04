@@ -13,13 +13,14 @@ Pause (docs/features/iteration-3.md §1): a 408 / 429 / 5xx or a timeout puts th
 ``llm_cooldown_s`` (in process memory, per model; any 200 lifts it), and so do ``LOST_HEDGES_TO_PAUSE`` parallel
 races in a row that the model lost without answering (``note_lost_hedge``: a hanging model is cancelled long before its
 own timeout). A ``Retry-After`` of such an error is kept too (``retry_after_left``, at most as long as the pause), and
-a 404 marks the model missing until it answers (``is_missing``). The client only keeps this state, ``extract`` decides
-what to skip.
+a 404 marks the model missing (``is_missing``) until it answers, or until a model list fetched after the 404 still
+offers it (a 404 can be passing: "No matching cord found!" while a chute is redeployed). The client only keeps this
+state, ``extract`` decides what to skip.
 
 Model list: ``GET {base}/models`` (public, cached ``PRICE_TTL``, retried after ``PRICE_RETRY``) gives the prices and
 what each model takes (``ModelInfo``). ``fallback`` picks the fallback model from it: the configured one while chutes
-lists it (or the list is unknown) and it has not answered 404, else a usable stand-in (``llm_fallback_candidates``
-first, then the cheapest), else none.
+lists it (or the list is unknown) and it is not missing, else a usable stand-in (``llm_fallback_candidates`` first,
+then the cheapest; models with structured outputs first), else none.
 
 A call cancelled by its caller (``HEDGE_LOST``: the parallel request of the other model answered first, or a
 shutdown) is recorded with ``ok=False`` and ``error="cancelled: <reason>"``; its tokens and cost only when the answer
@@ -31,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import re
 import time
 from collections.abc import Coroutine, Mapping
@@ -102,13 +104,23 @@ class ModelInfo:
     price: tuple[float, float, float] | None = None  # USD per 1M (input, output, cached input); None = not listed
 
     def usable(self, *, vision: bool = False) -> bool:
-        """Priced, with structured outputs (the extraction schema), and pictures for ``vision``: fit to stand in as a
-        fallback model. Entries without prices or features are announced but not served."""
-        return (
-            self.price is not None
-            and "structured_outputs" in self.features
-            and (not vision or "image" in self.input_modalities)
-        )
+        """Priced (entries without prices are announced but not served), and pictures for ``vision``: fit to stand in
+        as a fallback model. The JSON features are a preference (``json_rank``), not a must: ``ChutesClient.chat``
+        steps down from json_schema to json_object to plain on HTTP 400, and every answer is validated anyway."""
+        return self.price is not None and (not vision or "image" in self.input_modalities)
+
+    @property
+    def json_rank(self) -> int:
+        """0 with structured outputs (the schema as asked), 1 with JSON mode only, 2 with neither: lower stands in
+        first."""
+        if "structured_outputs" in self.features:
+            return 0
+        return 1 if "json_mode" in self.features else 2
+
+    @property
+    def cost(self) -> float:
+        """USD per 1M input + output tokens (infinite when not priced): among equals the cheapest stands in."""
+        return math.inf if self.price is None else self.price[0] + self.price[1]
 
 
 @dataclass(frozen=True)
@@ -116,8 +128,10 @@ class Fallback:
     """The fallback model of the moment (``ChutesClient.fallback``)."""
 
     model: str | None  # asked after / beside the primary; None = the primary works alone
-    gone: str | None = None  # the configured fallback when chutes has dropped it (404, or not in the list): ``model``
-    # is then its stand-in
+    gone: str | None = None  # the configured fallback while it is out (answered 404, or not in the list): ``model`` is
+    # then its stand-in
+    certain: bool = False  # ``gone`` for good: the list no longer offers it (not listed, or no price), or it answered
+    # 404 again after a fresh list offered it. Otherwise (one 404, or no list yet) it is asked again after the next list
 
 
 @dataclass
@@ -262,7 +276,10 @@ class ChutesClient:
         self._paused_until: dict[str, float] = {}  # model -> time.monotonic() its pause ends
         self._retry_until: dict[str, float] = {}  # model -> time.monotonic() its Retry-After ends (within the pause)
         self._lost_hedges: dict[str, int] = {}  # model -> races lost in a row without an answer
-        self._missing: set[str] = set()  # models that answered 404 and have not answered since
+        # model -> ``_fetches`` when it answered 404 (no answer since): a list fetched after that may let it back
+        self._missing: dict[str, int] = {}
+        self._readmitted: set[str] = set()  # let back from ``_missing`` by a fresh list, with no answer since
+        self._fetches = 0  # GET /models fetches started
         self._fallbacks: dict[bool, Fallback] = {}  # vision -> the fallback logged last
 
     async def close(self) -> None:
@@ -303,7 +320,8 @@ class ChutesClient:
         return left
 
     def is_missing(self, model: str) -> bool:
-        """The model answered 404 (renamed, retired, a typo) and has not answered since."""
+        """The model answered 404 (renamed, retired, a typo, a chute being redeployed) and has not answered since, nor
+        has a model list fetched after the 404 offered it again (``refresh_models``)."""
         return model in self._missing
 
     # -- the fallback model -------------------------------------------------------------------------------------
@@ -313,8 +331,7 @@ class ChutesClient:
         return None if self._catalog is None else model in self._catalog
 
     def usable(self, model: str, *, vision: bool = False) -> bool:
-        """Listed, priced, with structured outputs (and pictures for ``vision``): ``ModelInfo.usable``. False while
-        the list is unknown."""
+        """Listed and priced (and pictures for ``vision``): ``ModelInfo.usable``. False while the list is unknown."""
         info = (self._catalog or {}).get(model)
         return info is not None and info.usable(vision=vision)
 
@@ -322,12 +339,13 @@ class ChutesClient:
         """The fallback model for text (``llm_fallback_model``) or pictures (``vision_fallback_model``), from what
         is known now (``refresh_models`` brings the list up to date).
 
-        The configured model while chutes lists it (or the list is unknown) and it has not answered 404 since its
-        last answer. Otherwise it is ``gone`` and a stand-in takes its place: the first of ``llm_fallback_candidates``
-        that is usable (``ModelInfo.usable``), not the primary and not missing, else the cheapest such model of the
-        list (input + output price), else none: the primary works alone (also while the list is unknown, since no
-        model is known to be usable then). No fallback configured, or the primary itself: none, and nothing gone.
-        A change of the result is logged.
+        The configured model while chutes lists it (or the list is unknown) and it is not missing (``is_missing``).
+        Otherwise it is ``gone`` and a stand-in takes its place: of the ``llm_fallback_candidates`` that are usable
+        (``ModelInfo.usable``), not the primary and not missing, the first with the best ``ModelInfo.json_rank``;
+        else the usable model of the list with the best ``json_rank``, the cheapest (input + output price) among
+        equals; else none: the primary works alone (also while the list is unknown, since no model is known to be
+        usable then). ``Fallback.certain`` tells a model chutes has really dropped from one that may be back with the
+        next list. No fallback configured, or the primary itself: none, and nothing gone. A change is logged.
         """
         settings = self._settings
         configured = (settings.vision_fallback_model if vision else settings.llm_fallback_model).strip()
@@ -336,26 +354,32 @@ class ChutesClient:
         elif not self.is_missing(configured) and self.listed(configured) is not False:
             choice = Fallback(configured)
         else:
-            choice = Fallback(self._stand_in(configured, vision=vision), gone=configured)
+            info = None if self._catalog is None else self._catalog.get(configured)
+            certain = self._catalog is not None and (
+                info is None or info.price is None or configured in self._readmitted
+            )
+            choice = Fallback(self._stand_in(configured, vision=vision), gone=configured, certain=certain)
         if self._fallbacks.get(vision) != choice:
             self._fallbacks[vision] = choice
             _log_fallback(choice, vision=vision)
         return choice
 
     def _stand_in(self, gone: str, *, vision: bool) -> str | None:
-        def fit(model: str) -> bool:
-            return (
-                model not in (gone, self._settings.llm_model)
-                and not self.is_missing(model)
-                and self.usable(model, vision=vision)
-            )
+        catalog = self._catalog or {}
 
-        for model in self._settings.llm_fallback_candidates:
-            if fit(model):
-                return model
-        listed = (self._catalog or {}).values()
-        cheapest_first = sorted((info.price[0] + info.price[1], info.id) for info in listed if info.price)
-        return next((model for _, model in cheapest_first if fit(model)), None)
+        def fit(model: str) -> ModelInfo | None:
+            info = catalog.get(model)
+            if info is None or model in (gone, self._settings.llm_model) or self.is_missing(model):
+                return None
+            return info if info.usable(vision=vision) else None
+
+        candidates = [info for model in self._settings.llm_fallback_candidates if (info := fit(model))]
+        if candidates:  # min() keeps the first of equals: the order of the setting
+            return min(candidates, key=lambda info: info.json_rank).id
+        rest = [info for info in catalog.values() if fit(info.id)]
+        if rest:
+            return min(rest, key=lambda info: (info.json_rank, info.cost, info.id)).id
+        return None
 
     def note_lost_hedge(self, model: str) -> None:
         """The model's call was cancelled because the parallel request of the other model answered first. After
@@ -384,7 +408,8 @@ class ChutesClient:
     def _unpause(self, model: str) -> None:
         self._retry_until.pop(model, None)
         self._lost_hedges.pop(model, None)
-        self._missing.discard(model)
+        self._missing.pop(model, None)
+        self._readmitted.discard(model)
         if self._paused_until.pop(model, None) is not None:
             log.info("model %s answers again, pause lifted", model)
 
@@ -484,7 +509,7 @@ class ChutesClient:
             if isinstance(err, AIUnavailable):
                 self._pause(model, f"HTTP {status}", err.retry_after)
             elif isinstance(err, AIModelNotFound):
-                self._missing.add(model)
+                self._missing[model] = self._fetches
             raise err
         self._unpause(model)
 
@@ -580,12 +605,18 @@ class ChutesClient:
 
     async def refresh_models(self) -> None:
         """Fetch ``GET /models`` (prices and the model list) unless the copy at hand is fresh: ``PRICE_TTL`` after a
-        fetch, ``PRICE_RETRY`` after a failed one (the last good copy is kept meanwhile); a failure is not raised."""
+        fetch, ``PRICE_RETRY`` after a failed one (the last good copy is kept meanwhile); a failure is not raised.
+
+        A model that answered 404 before this fetch and that the new list still offers (with a price) is no longer
+        missing: a passing 404 (a chute being redeployed) does not drop a model for the life of the process, and one
+        that is really gone costs one more 404 per fetch (``Fallback.certain`` from then on)."""
         if self._prices_valid_until is not None and clock.utcnow() < self._prices_valid_until:
             return
         async with self._prices_lock:
             if self._prices_valid_until is not None and clock.utcnow() < self._prices_valid_until:
                 return  # another task refreshed while we waited
+            self._fetches += 1
+            fetch = self._fetches
             try:
                 catalog = await self._fetch_models()
             except Exception as e:
@@ -596,7 +627,17 @@ class ChutesClient:
             self._prices = {model: info.price for model, info in catalog.items() if info.price is not None}
             if catalog:  # an empty list says nothing about which models exist
                 self._catalog = catalog
+                self._readmit(catalog, fetch)
             self._prices_valid_until = clock.utcnow() + PRICE_TTL
+
+    def _readmit(self, catalog: Mapping[str, ModelInfo], fetch: int) -> None:
+        """Clear the 404 marks set before ``fetch`` started of the models the fetched list offers (with a price)."""
+        for model, marked in list(self._missing.items()):
+            info = catalog.get(model)
+            if marked < fetch and info is not None and info.price is not None:
+                del self._missing[model]
+                self._readmitted.add(model)
+                log.info("model %s answered 404 but chutes still lists it, asking it again", model)
 
     async def _fetch_models(self) -> dict[str, ModelInfo]:
         # The list is public. No key is sent: with a bad key it would answer 401 and break price lookup too.
@@ -649,6 +690,9 @@ def _log_fallback(choice: Fallback, *, vision: bool) -> None:
     what = "images" if vision else "text"
     if choice.gone is None:
         log.info("fallback model for %s: %s", what, choice.model or "none")
+    elif not choice.certain:
+        stand_in = f"{choice.model} stands in" if choice.model else "no usable model stands in"
+        log.warning("fallback model %s for %s answered 404, %s until the next model list", choice.gone, what, stand_in)
     elif choice.model is not None:
         log.warning("fallback model %s for %s is gone from chutes.ai, %s stands in", choice.gone, what, choice.model)
     else:

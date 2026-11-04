@@ -149,6 +149,11 @@ class FakeChutes:
         """GET /v1/models lists exactly these entries (``FakeChutes.entry``)."""
         self.set_models({"object": "list", "data": list(entries)})
 
+    def no_stand_in(self) -> None:
+        """GET /v1/models lists only the primary and the text fallback of the price snapshot: nothing can stand in for
+        a fallback that answers 404 (any other priced model could)."""
+        self.set_catalog(*[e for e in MODELS_PAYLOAD["data"] if e["id"] in (GEMMA, QWEN)])
+
     @staticmethod
     def entry(
         model: str,
