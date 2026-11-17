@@ -18,6 +18,10 @@ type               written by                              source / ids / data
 ``digest_item``    ``workers.scheduler``                   source ``digest``; a line of a sent digest or weekly
                                                            review: item, occurrence; data ``{"digest": "morning",
                                                            "sec": "o"}`` (``"weekly"``; ``bot.views.SEC_*``)
+``digest_sent``    ``workers.scheduler``                   source ``digest``; a sent digest or weekly review: data
+                                                           ``{"digest": "morning", "silent": bool, "reason":
+                                                           "repeats"}`` (``services.digest.Tone``; ``"weekly"`` for
+                                                           the review, always audible)
 ``edit``           ``services.processor`` (text),          an item changed without a button of its own: by a text
                    ``bot.routers.callbacks`` /             edit (a reply to a card, an edit by description, the
                    ``web.api_lists`` (bulk move)           "🕒 Время" answer; source ``text``) or moved by «📅
@@ -32,8 +36,8 @@ describes (the reply, the toast, the sent reminder): ``record`` uses its own ses
 type and swallowed — the journal never breaks or delays what it journals.
 
 ``"move": true`` in ``data`` marks a move of the item to another day (§4 counts them, ``services.stale``): the
-buttons [📅 Завтра], [➡️ След. неделя / месяц] and a day of the picker (``bot.journal.MOVE_ACTIONS``), the Mini App's
-new time / snooze to tomorrow, a text edit that moved the item, the bulk move.
+buttons [📅 Завтра], [☀️ Утром], [➡️ След. неделя / месяц] and a day of the picker (``bot.journal.MOVE_ACTIONS``), the
+Mini App's new time / snooze to tomorrow, a text edit that moved the item, the bulk move.
 """
 
 from __future__ import annotations
@@ -53,9 +57,11 @@ __all__ = [
     "BUTTON",
     "COMMAND",
     "DIGEST_ITEM",
+    "DIGEST_SENT",
     "EDIT",
     "MINIAPP",
     "MOVE",
+    "NOOP",
     "REMINDER_SENT",
     "SRC_DIGEST",
     "SRC_MINIAPP",
@@ -76,6 +82,7 @@ BUTTON: Final = "button"
 MINIAPP: Final = "miniapp"
 REMINDER_SENT: Final = "reminder_sent"
 DIGEST_ITEM: Final = "digest_item"
+DIGEST_SENT: Final = "digest_sent"
 EDIT: Final = "edit"
 STALE_ASK: Final = "stale_ask"
 
@@ -86,6 +93,7 @@ SRC_TEXT: Final = "text"
 SRC_STALE: Final = "stale"
 
 MOVE: Final = "move"  # data key: the event moved the item to another day
+NOOP: Final = "noop"  # data key of a ``button`` event: the press changed nothing (``bot.journal``)
 
 _SHORT: Final = 16  # events.type / events.source are String(16)
 

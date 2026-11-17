@@ -8,10 +8,13 @@ import pytest
 
 from dumpbot.domain.phrases import (
     NamedTime,
+    QuickEdit,
     clock_times,
     lost_times,
     named_times,
     only_stop_request,
+    quick_edit,
+    snooze_minutes,
     stop_request,
     understood_only,
 )
@@ -149,3 +152,118 @@ def test_understood_only():
     assert understood_only([time(9)]) == "понял только 09:00"
     assert understood_only([time(9), time(13)]) == "понял только 09:00 и 13:00"
     assert understood_only([time(8), time(13), time(18)]) == "понял только 08:00, 13:00 и 18:00"
+
+
+# --- quick edits (docs/analysis/usage-2026-11.md §3.2) ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "when"),
+    [
+        ("Отложи на пол часа", {"in_min": 30}),
+        ("Через 10 минут", {"in_min": 10}),
+        ("через 5 мин.", {"in_min": 5}),
+        ("на полчаса", {"in_min": 30}),
+        ("перенеси на 2 часа", {"in_min": 120}),
+        ("через час", {"in_min": 60}),
+        ("через полтора часа", {"in_min": 90}),
+        ("через 1 час 30 минут", {"in_min": 90}),
+        ("через двадцать минут", {"in_min": 20}),
+        ("На вечер", {"time": "evening"}),
+        ("на утро", {"time": "morning"}),
+        ("в обед", {"time": "lunch"}),
+        ("на ночь", {"time": "night"}),
+        ("Завтра утром", {"day": "+1", "time": "morning"}),
+        ("завтра вечером", {"day": "+1", "time": "evening"}),
+        ("на завтра", {"day": "+1"}),
+        ("послезавтра", {"day": "+2"}),
+        ("На субботу", {"day": "SA"}),
+        ("в пятницу вечером", {"day": "FR", "time": "evening"}),
+        ("во вторник в 18:00", {"day": "TU", "time": "18:00"}),
+        ("на выходные", {"day": "weekend"}),
+        ("На 13:00", {"time": "13:00"}),
+        ("в 15:30", {"time": "15:30"}),
+        ("на 9.30", {"time": "09:30"}),
+        ("в 17", {"time": "17:00"}),
+        ("в 3", {"time": "15:00"}),  # 1-7 are PM, as the prompt reads them
+        ("в 9 утра", {"time": "09:00"}),
+        ("завтра в 9 вечера", {"day": "+1", "time": "21:00"}),
+        ("утром в 8", {"time": "08:00"}),
+        ("на час", {"time": "13:00"}),  # a time, not a delay
+        ("Отложи на час", {"in_min": 60}),  # ... but a delay after "отложи" / "сдвинь"
+        ("сдвинь на час", {"in_min": 60}),
+        ("отложи на 1 час", {"in_min": 60}),
+        ("в 17.45", {"time": "17:45"}),  # minutes over 12: no date
+        ("в 3 дня", {"time": "15:00"}),
+        ("в час", {"time": "13:00"}),
+        ("Сегодня на час", {"day": "+0", "time": "13:00"}),
+        ("на следующую неделю", {"period": "next_week"}),
+        ("давай на следующей неделе", {"period": "next_week"}),
+        ("на следующий месяц", {"period": "next_month"}),
+    ],
+)
+def test_quick_edit_moves(text, when):
+    edit = quick_edit(text)
+    assert edit is not None and edit.action == "update"
+    assert {k: v for k, v in edit.when.items() if k != "text"} == when
+
+
+@pytest.mark.parametrize(
+    ("text", "action"),
+    [("удали", "delete"), ("Удалить!", "delete"), ("выполнено", "done"), ("Сделано", "done"), ("закрой", "done")],
+)
+def test_quick_edit_actions(text, action):
+    assert quick_edit(text) == QuickEdit(action)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "это",
+        "сегодня",
+        "завтра в 8",  # a bare 8-12: the AI asks
+        "в 12",
+        "на 15",  # minutes or 15:00?
+        "15",
+        "час",
+        "завтра купить молоко",
+        "перенеси на завтра и переименуй в «Позвонить»",
+        "удали и создай новую",
+        "сделано, теперь каждую неделю",
+        "на утро пятницы",
+        "через 3 дня",
+        "в 15 утра",
+        "на 3 дня",  # a number of days, not 15:00
+        "перенеси на 2 дня",
+        "на 2 ночи",
+        "на 20.11",  # a date (day.month), not 20:11
+        "перенеси на 15.12",
+        "на 1.12",
+        "на 10.10",
+        "перенеси на час",  # +1 h or 13:00?
+    ],
+)
+def test_quick_edit_leaves_anything_else_to_the_ai(text):
+    assert quick_edit(text) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "minutes"),
+    [
+        ("Через 5 минут", 5),
+        ("Это через 5 минут", 5),
+        ("3 минуты", 3),
+        ("отложи на 10 минут", 10),
+        ("через полчаса", 30),
+        ("через час", 60),
+        ("отложи на час", 60),
+    ],
+)
+def test_snooze_minutes(text, minutes):
+    assert snooze_minutes(text) == minutes
+
+
+@pytest.mark.parametrize("text", ["на час", "через 5 минут позвонить маме", "5", "на вечер", "минута", ""])
+def test_not_a_snooze(text):
+    assert snooze_minutes(text) is None

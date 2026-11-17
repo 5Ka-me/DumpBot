@@ -29,8 +29,8 @@ Fast switch to the fallback (docs/features/iteration-3.md §1), for ``extract``,
 
 ``split_steps`` (docs/features/iteration-2.md §C2) breaks one task into checklist steps by the same ladder.
 
-After validation the code drops an AM/PM question about a time the message already pins ("в 17" is never 05:00):
-``_drop_pointless_ask``.
+After validation the code drops an AM/PM question about a time the message already pins ("в 17" is never 05:00,
+"утром … часов в 8" is 08:00, a bare "в 4" is 16:00 as the prompt reads it): ``_drop_pointless_ask``.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ import logging
 import re
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, time
 from typing import Any, NoReturn
 
 from pydantic import BaseModel, ValidationError
@@ -81,7 +81,9 @@ __all__ = [
     "SplitInput",
     "SplitOutput",
     "answer_query",
+    "ask_option_time",
     "extract",
+    "is_am_pm_question",
     "split_steps",
 ]
 
@@ -494,7 +496,7 @@ def _image_part(data: bytes, mime: str) -> dict:
 
 
 def _output(ext: Extraction, inp: ExtractInput, model: str, *, missing_model: str | None = None) -> ExtractOutput:
-    ext = _drop_pointless_ask(_apply_overrides(ext, inp))
+    ext = _drop_pointless_ask(_apply_overrides(ext, inp), inp.text)
     log.info("extracted with %s: intent=%s items=%d", model, ext.intent, len(ext.items))
     return ExtractOutput(extraction=ext, model=model, prompt_version=PROMPT_VERSION, missing_model=missing_model)
 
@@ -523,14 +525,18 @@ def _edit_from_items(ext: Extraction) -> EditPatch:
     return EditPatch(when=item.when, rrule=item.rrule, lead=item.lead)
 
 
-def _drop_pointless_ask(ext: Extraction) -> Extraction:
+def _drop_pointless_ask(ext: Extraction, message: str = "") -> Extraction:
     """No "morning or evening?" question about a time the owner already pinned: an AM/PM question (every option is a
     clock time, two of them 12 hours apart: "17:00" / "05:00") is dropped when the asked item's time phrase names
     that hour one way only — a 24-hour hour 13..23 or 0 ("в 17", "17:30", "в 00:15", "в семнадцать"), or one with
-    утра / вечера / am / pm — and no bare hour on that dial position: "в 8", "в 9 или в 21", "до 20 в 8" stay
-    questions. Without a time phrase the question stays (``when.time`` is then only the model's guess). An item whose
-    time has the pinned hour keeps it ("low" confidence becomes "med": no "проверь время" hint); a time of the other
-    half of the day (or none) becomes the pinned hour, confidence as it was."""
+    утра / вечера / am / pm. A bare hour is read with "утром" / "вечером" / "днём" / "ночью" anywhere in the time
+    phrase (or, when the phrase has none and the message has only this one item, in the ``message``, if it names only
+    one half of the day: "Утром… часов в 8" is 08:00; with several items an "утром" may be another item's: "Утром
+    отвезти детей, в 8 забрать посылку" keeps its question); without one, a bare 1-7 is PM, as the prompt tells the
+    model ("в 4" -> 16:00). A bare 8-12 ("в 8", "в 9 или в 21", "до 20 в 8") stays a question. Without a time phrase
+    the question stays (``when.time`` is then only the model's guess). An item whose time has the pinned hour keeps
+    it ("low" confidence becomes "med": no "проверь время" hint); a time of the other half of the day (or none)
+    becomes the pinned hour, confidence as it was."""
     ask = ext.ask
     if ask is None or ask.item >= len(ext.items):
         return ext
@@ -542,7 +548,8 @@ def _drop_pointless_ask(ext: Extraction) -> Extraction:
     item = ext.items[ask.item]
     if len(asked) != 1 or item.when is None:
         return ext
-    hour = _pinned_hour(item.when.text, next(iter(asked)))
+    half = _half_of_day(item.when.text) or (_half_of_day(message) if len(ext.items) == 1 else None)
+    hour = _pinned_hour(item.when.text, next(iter(asked)), half)
     update = None if hour is None else _pinned_update(item, item.when, hour, times)
     if update is None:
         return ext
@@ -556,6 +563,10 @@ _DAYPART = r"(утра|ночи|дня|вечера|am|pm)"
 # An option of the question as a clock time: "17:00", "05:00", "5", "в 8", "8 вечера", "20 ч".
 _OPTION_RE = re.compile(rf"(?:в|at)?\s*(\d{{1,2}})(?:[:.]([0-5]\d))?\s*(?:ч|h|час|часа|часов)?\s*{_DAYPART}?", re.I)
 _PM_PARTS = frozenset({"дня", "вечера", "pm"})
+# The half of the day a bare hour is in, named anywhere in the phrase: "утром … часов в 8", "в 8 вечером".
+_HALF_WORDS_RE = re.compile(r"(?<![а-яё])(утром|с\s+утра|вечером|дн[её]м|ночью)(?![а-яё])", re.I)
+_HALF_OF_WORD = {"утром": "am", "вечером": "pm", "днем": "pm", "днём": "pm", "ночью": "night"}
+_BARE_PM_MAX = 7  # a bare hour 1..7 is PM (the prompt: "Hours 1-7 without утра/ночи/am are PM")
 # Hours as written in a time phrase: "17:00", "в 17", "к 21", "17 часов"; not a day of month ("13 октября", "20 окт",
 # "к 15-му", "к 20му", "в 17.10") or another unit ("в 15 минутах", "до 3 дней"; "в 3 дня" is 15:00).
 _CLOCK_RE = re.compile(r"(?<![\d:.])(\d{1,2}):[0-5]\d(?!\d)")
@@ -626,14 +637,52 @@ def _am_pm_hours(hours: list[int]) -> set[int]:
     return {h % 12 for h in hours for other in hours if other != h and other % 12 == h % 12}
 
 
-def _pinned_hour(text: str, position: int) -> int | None:
+def _pinned_hour(text: str, position: int, half: str | None = None) -> int | None:
     """The one hour (0..23) the time phrase pins on this dial position (0..11), else None: no hour there, a bare one
-    ("в 8"), or two different ones."""
+    that stays ambiguous ("в 8" with no ``half`` of the day: ``_bare_hour``), or two different ones."""
     written = [(h, pinned) for h, pinned in _written_hours(text) if h % 12 == position]
-    if not written or not all(pinned for _, pinned in written):
+    if not written:
         return None
-    hours = {h for h, _ in written}
+    hours: set[int] = set()
+    for h, pinned in written:
+        hour = h if pinned else _bare_hour(h, half)
+        if hour is None:
+            return None
+        hours.add(hour)
     return hours.pop() if len(hours) == 1 else None
+
+
+def _half_of_day(text: str) -> str | None:
+    """ "am" / "pm" / "night" when the text names one half of the day only ("утром", "вечером", "днём", "ночью")."""
+    halves = {_HALF_OF_WORD.get(" ".join(m.lower().split()), "am") for m in _HALF_WORDS_RE.findall(text or "")}
+    return halves.pop() if len(halves) == 1 else None
+
+
+def _bare_hour(hour: int, half: str | None) -> int | None:
+    """The hour 0..23 a bare hour 1..12 means with the half of the day around it; without one, 1..7 are PM (the
+    prompt's rule) and 8..12 stay ambiguous (None)."""
+    if half == "am":
+        return hour % 12
+    if half == "pm":
+        return hour % 12 + 12
+    if half == "night":
+        return hour % 12 + 12 if hour >= 9 else hour % 12 if hour <= 5 or hour == 12 else None
+    return hour + 12 if 1 <= hour <= _BARE_PM_MAX else None
+
+
+def is_am_pm_question(options: list[Any]) -> bool:
+    """The options of a question are an AM/PM choice: every one a clock time, two of them 12 hours apart ("08:00" /
+    "20:00"); not "1 час" / "30 минут" of a lead question, nor "17:00" / "18:00"."""
+    times = [_option_time(o) if isinstance(o, str) else None for o in options]
+    if not times or any(t is None for t in times):
+        return False
+    return bool(_am_pm_hours([t[0] for t in times if t is not None]))
+
+
+def ask_option_time(option: str) -> time | None:
+    """The clock time an answer option of a question is ("08:00", "8 вечера"), else None ("Другое", "в пятницу")."""
+    parsed = _option_time(option)
+    return time(parsed[0], parsed[1] or 0) if parsed is not None else None
 
 
 def _pinned_update(

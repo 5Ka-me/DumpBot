@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from dumpbot.ai.extract import ExtractInput, _drop_pointless_ask, extract
+from dumpbot.ai.extract import ExtractInput, _drop_pointless_ask, extract, is_am_pm_question
 from dumpbot.ai.prompts import SYSTEM_PROMPT
 from dumpbot.ai.schemas import Extraction, When
 from dumpbot.domain.prefs import Prefs
@@ -83,6 +83,15 @@ async def test_a_bare_8_keeps_its_question(fake, client, settings):
         ({"text": "в восемь вечера", "time": "20:00"}, ["08:00", "20:00"]),  # spoken, with вечера
         ({"text": "в семнадцать тридцать", "time": "17:30"}, ["17:30", "05:30"]),  # 17 and its minutes
         ({"text": "к 20 октября в 20", "day": "10-20", "time": "20:00"}, ["08:00", "20:00"]),  # 20 октября is a day
+        # 2026-11 (docs/analysis/usage-2026-11.md §3.4): a bare 1-7 is PM, as the prompt says; a time of day around a
+        # bare hour pins it
+        ({"text": "в 4 часе", "time": "16:00"}, ["04:00", "16:00"]),
+        ({"text": "в семь девятнадцать", "time": "19:19"}, ["07:19", "19:19"]),
+        ({"text": "в час", "time": "13:00"}, ["01:00", "13:00"]),
+        ({"text": "утром часов в 8", "time": "08:00"}, ["08:00", "20:00"]),
+        ({"text": "в 8 вечером", "time": "20:00"}, ["08:00", "20:00"]),
+        ({"text": "завтра днём в 2", "day": "+1", "time": "14:00"}, ["02:00", "14:00"]),
+        ({"text": "ночью в 11", "time": "23:00"}, ["11:00", "23:00"]),
     ],
 )
 def test_pinned_hours_lose_the_am_pm_question(when, options):
@@ -109,7 +118,6 @@ def test_pinned_hours_lose_the_am_pm_question(when, options):
         ({"text": "в восемь двадцать", "time": "20:20"}, ["08:20", "20:20"]),
         ({"text": "двадцать пятого в восемь", "day": "d25", "time": "20:00"}, ["08:00", "20:00"]),
         ({"text": "двадцать первого октября в восемь", "day": "10-21", "time": "20:00"}, ["8 утра", "8 вечера"]),
-        ({"text": "в семь девятнадцать", "time": "19:19"}, ["07:19", "19:19"]),
         ({"text": "к двадцать первому в восемь", "day": "d21", "time": "20:00"}, ["08:00", "20:00"]),
         # a bare hour on the asked position keeps the question, whatever else the phrase pins
         ({"text": "в 9 или в 21", "time": "21:00"}, ["09:00", "21:00"]),
@@ -179,3 +187,64 @@ def test_no_question_no_change():
 
 def test_prompt_says_24_hour_hours_are_never_asked():
     assert 'Hours 13-23 and 0 ("в 17", "00:15") are 24h, never ambiguous: never ask.' in SYSTEM_PROMPT
+
+
+@pytest.mark.parametrize(
+    ("message", "time"),
+    [
+        ("Утром надо сдать анализы. Часов в 8", "08:00"),  # raw 82: "утром" outside the time phrase
+        ("Вечером забрать посылку, часов в 8", "20:00"),
+    ],
+)
+def test_the_half_of_the_day_elsewhere_in_the_message_pins_a_bare_hour(message, time):
+    ext = ask_of({"text": "часов в 8", "time": "20:00"}, ["08:00", "20:00"], conf="low")
+    out = _drop_pointless_ask(ext, message)
+    assert out.ask is None and out.items[0].when.time == time
+
+
+def test_both_halves_of_the_day_in_the_message_keep_the_question():
+    ext = ask_of({"text": "в 8", "time": "20:00"}, ["08:00", "20:00"], conf="low")
+    assert _drop_pointless_ask(ext, "утром позвонить маме, вечером встреча в 8") == ext
+    assert _drop_pointless_ask(ext, "встреча в 8") == ext
+
+
+def test_the_half_of_the_day_of_another_item_does_not_pin_a_bare_hour():
+    """ "Утром отвезти детей, в 8 забрать посылку": the "утром" is the first item's; the 8 of the second stays asked."""
+    ext = Extraction.model_validate(
+        {
+            "items": [
+                {"kind": "task", "title": "Отвезти детей", "when": {"text": "утром", "time": "morning"}},
+                {"kind": "task", "title": "Забрать посылку", "when": {"text": "в 8", "time": "20:00"}, "conf": "low"},
+            ],
+            "ask": {"item": 1, "q": "В 8 утра или вечера?", "options": ["08:00", "20:00"]},
+        }
+    )
+    assert _drop_pointless_ask(ext, "Утром отвезти детей, в 8 забрать посылку") == ext
+
+
+async def test_extract_reads_the_whole_message_for_the_half_of_the_day(fake, client, settings):
+    fake.chat_json(
+        {
+            "items": [{"kind": "task", "title": "Сдать анализы", "when": {"text": "часов в 8", "time": "20:00"}}],
+            "ask": {"q": "В 8 утра или вечера?", "options": ["08:00", "20:00"]},
+        }
+    )
+    text = "Утром сдать анализы. Часов в 8"
+    out = await extract(client, settings, ExtractInput(text=text, source="text", now=NOW, prefs=Prefs()))
+    assert out.extraction.ask is None and out.extraction.items[0].when.time == "08:00"
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        (["08:00", "20:00"], True),
+        (["8 утра", "8 вечера"], True),
+        (["1 час", "30 минут"], False),  # a lead question: "1 час" is no 01:00
+        (["1 час", "2 часа"], False),
+        (["17:00", "18:00"], False),
+        (["08:00", "20:00", "Другое"], False),
+        ([], False),
+    ],
+)
+def test_is_am_pm_question(options, expected):
+    assert is_am_pm_question(options) is expected

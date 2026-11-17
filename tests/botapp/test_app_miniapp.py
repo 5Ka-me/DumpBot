@@ -229,7 +229,7 @@ def _app_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
 
 @pytest.mark.parametrize(
     ("value", "used"),
-    [(60, 60), (300, 300), (840, 840), (0, 60), (59.9, 60), (900, 840), (1800, 840), (float("nan"), 600)],
+    [(60, 60), (300, 300), (420, 420), (0, 60), (59.9, 60), (600, 420), (1800, 420), (float("nan"), 270)],
 )
 async def test_default_keepalive_keeps_the_interval_within_limits(settings_factory, caplog, value, used) -> None:
     async with aiohttp.ClientSession() as http:
@@ -245,7 +245,7 @@ async def test_default_keepalive_keeps_the_interval_within_limits(settings_facto
         assert _app_warnings(caplog) == []
     else:
         assert _app_warnings(caplog) == [
-            "KEEPALIVE_INTERVAL_S must be from 60 to 840 s (free hosts sleep after 15 minutes without requests); "
+            "KEEPALIVE_INTERVAL_S must be from 60 to 420 s (free hosts sleep after 15 minutes without requests); "
             f"using {used} s"
         ]
 
@@ -286,13 +286,14 @@ async def test_default_keepalive_is_quiet_about_a_public_address(settings_factor
 async def test_build_app_gives_keepalive_the_shared_session(settings_factory, tg) -> None:
     settings = settings_factory(
         database_url="postgresql+asyncpg://nobody:x@127.0.0.1:1/none",
-        keepalive_url="http://127.0.0.1:1/healthz",  # never reached: the first ping is due in 10 minutes
+        keepalive_url="http://127.0.0.1:1/healthz",  # never reached: the first ping is due in 15 s
     )
     app = await build_app(settings, bot_session=tg, runners=_no_runners, exit_func=lambda code: None)
     keepalive = app.lifecycle.keepalive
-    assert keepalive is not None and keepalive.interval_s == 600
+    assert keepalive is not None and keepalive.interval_s == 270
     assert keepalive._http is app.ctx.ai._http
-    await app.dp.emit_startup(bot=app.bot)
+    assert keepalive._report is not None  # the outcomes go to app_state (services.health)
+    await app.dp.emit_startup(bot=app.bot)  # the DB is unreachable: the diagnostics are skipped, startup goes on
     assert keepalive.running
     await app.dp.emit_shutdown()
     assert not keepalive.running and app.ctx.ai._http.closed

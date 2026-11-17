@@ -13,6 +13,7 @@ from dumpbot.bot.cbdata import AskCb, DigestCb, ItemCb, KindCb, ListCb, OccCb, P
 from dumpbot.domain.kinds import KINDS
 from dumpbot.domain.prefs import Prefs
 from dumpbot.dto import Agenda, DigestData, UsageSummary
+from dumpbot.services.health import Health
 
 BIG = 10**12
 NASTY = '<script>alert("x")</script> & <b>bold</b> &amp;'
@@ -349,24 +350,63 @@ def test_reminder_message(prefs, at, make_item, make_occ, make_reminder, check_v
     occ = make_occ(due, id=BIG)
     text, kb = check_view(views.reminder_message(make_item(), occ, make_reminder(occ), prefs, due - delta))
     assert lines(text) == ["🔔 <b>Купить наушники</b>"]
-    # A one-off at a time (iteration 4, §3): [⏰ 1 час] [⏰ 3 часа] [📅 Завтра] at any hour, no 🌙 any more.
+    # A one-off at a time (2026-11): [⏰ 30 мин] [⏰ 1 час] [📅 Завтра] before 18:00, no 🌙 / ⏰ 3 часа any more.
     assert buttons(kb) == [
         ("✅ Готово", f"o:done:{BIG}"),
+        ("⏰ 30 мин", f"o:s30:{BIG}"),
         ("⏰ 1 час", f"o:s60:{BIG}"),
-        ("⏰ 3 часа", f"o:s180:{BIG}"),
         ("📅 Завтра", f"o:tmr:{BIG}"),
     ]
     assert [len(row) for row in kb.inline_keyboard] == [1, 3]
 
 
-@pytest.mark.parametrize("hour", [0, 10, 18, 23])
+@pytest.mark.parametrize(("hour", "minute"), [(0, 0), (10, 0), (17, 59), (18, 0), (23, 30)])
 @pytest.mark.parametrize("precision", ["exact", "slot", "relative", "date", "default", "fallback"])
-def test_one_off_reminder_buttons_at_any_hour(prefs, at, make_item, make_occ, buttons, hour, precision):
-    now = at(2026, 10, 6, hour, 0)
+def test_one_off_reminder_buttons_by_hour(prefs, at, make_item, make_occ, buttons, hour, minute, precision):
+    """[📅 Завтра] until 18:00 local, then [☀️ Утром] (tomorrow's morning slot) in its place."""
+    now = at(2026, 10, 6, hour, minute)
     occ = make_occ(now, precision=precision)
     labels = [label for label, _ in buttons(views.reminder_message(make_item(), occ, None, prefs, now)[1])]
-    assert labels == ["✅ Готово", "⏰ 1 час", "⏰ 3 часа", "📅 Завтра"]
+    later = "☀️ Утром" if hour >= 18 else "📅 Завтра"
+    assert labels == ["✅ Готово", "⏰ 30 мин", "⏰ 1 час", later]
     assert views.reminder_kind(make_item(), occ) == "timed"
+
+
+def test_evening_reminder_offers_the_morning(prefs, at, make_item, make_occ, check_view, buttons):
+    now = at(2026, 10, 6, 19, 0)
+    _, kb = check_view(views.reminder_message(make_item(), make_occ(now, id=BIG), None, prefs, now))
+    assert buttons(kb)[-1] == ("☀️ Утром", f"o:mrn:{BIG}")
+
+
+@pytest.mark.parametrize("snoozes", [0, 2])
+def test_few_snoozes_change_nothing(prefs, at, make_item, make_occ, check_view, buttons, snoozes):
+    now = at(2026, 10, 6, 13, 0)
+    text, kb = check_view(views.reminder_message(make_item(), make_occ(now), None, prefs, now, snoozes=snoozes))
+    assert "Откладываешь" not in text
+    assert [label for label, _ in buttons(kb)] == ["✅ Готово", "⏰ 30 мин", "⏰ 1 час", "📅 Завтра"]
+
+
+@pytest.mark.parametrize(("hour", "snoozes"), [(13, 3), (20, 5)])
+def test_snooze_loop_offers_a_way_out(prefs, at, make_item, make_occ, check_view, buttons, hour, snoozes):
+    """Snoozed 3 times or more: "🔁 Откладываешь N-й раз", [⏰ 1 час] [📅 Выбрать день] [💤 Когда-нибудь]."""
+    now = at(2026, 10, 6, hour, 0)
+    occ = make_occ(now, id=BIG)
+    text, kb = check_view(views.reminder_message(make_item(), occ, None, prefs, now, snoozes=snoozes))
+    assert lines(text) == ["🔔 <b>Купить наушники</b>", f"🔁 Откладываешь {snoozes}-й раз"]
+    assert buttons(kb) == [
+        ("✅ Готово", f"o:done:{BIG}"),
+        ("⏰ 1 час", f"o:s60:{BIG}"),
+        ("📅 Выбрать день", f"o:pick:{BIG}"),
+        ("💤 Когда-нибудь", f"o:smd:{BIG}"),
+    ]
+    assert [len(row) for row in kb.inline_keyboard] == [1, 3]
+
+
+def test_snooze_loop_leaves_a_series_alone(prefs, now, make_item, make_occ, check_view, buttons):
+    item = make_item(rrule="FREQ=DAILY", rec_active=True)
+    text, kb = check_view(views.reminder_message(item, make_occ(now, id=BIG), None, prefs, now, snoozes=4))
+    assert "Откладываешь" not in text
+    assert [label for label, _ in buttons(kb)] == ["✅ Готово", "⏰ 1 час", "⏹ Хватит повторять"]
 
 
 @pytest.mark.parametrize(
@@ -907,6 +947,51 @@ def test_usage_text_budget_states(check_view, spent, limit, expected):
     assert expected in check_view(views.usage_text(summary))[0]
 
 
+def test_usage_text_with_the_health_of_the_bot(check_view, prefs, now, at):
+    summary = UsageSummary(month="октябрь 2026", spent_usd=0, limit_usd=5.0, calls=0, by_purpose={})
+    state = Health(
+        started_at=at(2026, 10, 6, 8, 0),
+        exit_at=at(2026, 10, 5, 22, 10),
+        exit_reason="shutdown",
+        keepalive_ok_at=at(2026, 10, 6, 14, 0),
+        keepalive_fail_at=at(2026, 10, 6, 9, 0),
+        keepalive_error="ClientConnectorError",
+    )
+    text, _ = check_view(views.usage_text(summary, views.health_lines(state, prefs, now)))
+    assert lines(text)[-5:] == [
+        "",
+        "🩺 <b>Работа бота</b>",
+        "Запущен: сегодня 08:00",
+        "Прошлая остановка: вчера 22:10 — штатная остановка (хостинг усыпил или перезапустил сервис, или его "
+        "остановили)",
+        "Keep-alive: ✅ отвечал сегодня 14:00",
+    ]
+    failing = Health(
+        exit_at=at(2026, 10, 6, 9, 0),
+        exit_reason="<odd>",
+        keepalive_ok_at=at(2026, 10, 6, 8, 0),
+        keepalive_fail_at=at(2026, 10, 6, 14, 0),
+        keepalive_error="HTTP 503",
+    )
+    assert views.health_lines(failing, prefs, now)[2:] == [
+        "Прошлая остановка: сегодня 09:00 — причина неизвестна",
+        "Keep-alive: ⚠️ сбой сегодня 14:00 (HTTP 503), до этого работал сегодня 08:00",
+    ]
+    assert views.health_lines(Health(), prefs, now) == []
+    # the process before was killed without a note: the stored exit is older than its start
+    killed = Health(
+        started_at=at(2026, 10, 6, 8, 0),
+        prev_started_at=at(2026, 10, 5, 23, 0),
+        exit_at=at(2026, 10, 5, 22, 10),
+        exit_reason="shutdown",
+    )
+    assert views.health_lines(killed, prefs, now)[2:] == [
+        "Запущен: сегодня 08:00",
+        "Прошлая остановка: неизвестно (процесс убит без штатной остановки?)",
+    ]
+    assert views.usage_text(summary) == views.usage_text(summary, [])
+
+
 def test_help_text_lists_all_commands(check_view):
     text, _ = check_view(views.help_text())
     for command in ("/today", "/tasks", "/recent", "/search", "/ask", "/recurring", "/settings", "/usage", "/help"):
@@ -914,7 +999,8 @@ def test_help_text_lists_all_commands(check_view):
     assert "«?»" in text and "reply" in text
     assert "аудиофайлы (до 5 мин)" in text and "кружочки сохраняю без распознавания" in text
     assert "✅ 1 ✅ 2" in text and "↩️" in text  # iteration 3, §2 (§4's 🌙 is gone: iteration 4, §3)
-    assert "⏰ на 1 или 3 часа" in text and "📅 выбрать день" in text and "💤 когда-нибудь" in text  # iteration 4, §3
+    assert "⏰ 30 мин или час" in text and "☀️ утром" in text  # 2026-11
+    assert "📅 выбрать день" in text and "💤 когда-нибудь" in text  # iteration 4, §3
     assert "«каждый день в 9 и 18»" in text and "«⏹ Хватит повторять»" in text  # §2
 
 

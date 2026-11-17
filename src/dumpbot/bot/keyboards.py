@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from datetime import date
+from datetime import date, time
 from typing import Final, Literal
 
 from aiogram.filters.callback_data import CallbackData
@@ -15,6 +15,7 @@ from dumpbot.bot.cbdata import (
     OCC_PICK,
     OCC_SOMEDAY,
     OCC_STOP,
+    SNOOZE_MORNING,
     STALE_DELETE,
     STALE_DONE,
     STALE_KEEP,
@@ -23,6 +24,7 @@ from dumpbot.bot.cbdata import (
     DigestCb,
     ItemCb,
     ListCb,
+    NewCb,
     OccCb,
     StaleCb,
     SubCb,
@@ -39,12 +41,17 @@ BUTTON_TEXT_MAX: Final = 64  # longer labels get cut by clients anyway
 
 BACK = "← Назад"
 UNDO_LABEL: Final = "↩️ Отменить"
+NEW_ITEM_LABEL: Final = "↩️ Нет, это новая запись"
 STEP_BUTTONS_PER_ROW: Final = 4
 LIST_BUTTONS_PER_ROW: Final = 5
 DAY_BUTTONS_PER_ROW: Final = 4
 STOP_SERIES_LABEL: Final = "⏹ Хватит повторять"
 NO_MORE_LABEL: Final = "⏹ Больше не повторять"
 OTHER_DAY_LABEL: Final = "Другая дата…"
+PICK_DAY_LABEL: Final = "📅 Выбрать день"
+SOMEDAY_LABEL: Final = "💤 Когда-нибудь"
+SNOOZE_LOOP: Final = 3  # from this many snoozes of one occurrence its reminder offers a way out of the loop
+EVENING_FROM: Final = time(18, 0)  # from this local time a reminder offers [☀️ Утром] instead of [📅 Завтра]
 
 
 def clip_label(text: str, limit: int = BUTTON_TEXT_MAX) -> str:
@@ -107,30 +114,51 @@ def item_card_keyboard(
     return markup(*chunked(toggles, STEP_BUTTONS_PER_ROW), first, second, extra, last)
 
 
-def reminder_keyboard(occurrence_id: int, *, kind: ReminderKind = "timed", month: bool = False) -> InlineKeyboardMarkup:
+def reminder_keyboard(
+    occurrence_id: int,
+    *,
+    kind: ReminderKind = "timed",
+    month: bool = False,
+    evening: bool = False,
+    loop: bool = False,
+) -> InlineKeyboardMarkup:
     """[✅ Готово] and a row by the item's type (docs/features/iteration-4.md §3):
-    - ``timed`` (a one-off at a time): [⏰ 1 час] [⏰ 3 часа] [📅 Завтра];
+    - ``timed`` (a one-off at a time): [⏰ 30 мин] [⏰ 1 час] [📅 Завтра]; ``evening`` (the local time is past
+      ``EVENING_FROM``): [☀️ Утром] (tomorrow's morning slot) instead of [📅 Завтра]; ``loop`` (snoozed
+      ``SNOOZE_LOOP`` times or more): [⏰ 1 час] [📅 Выбрать день] [💤 Когда-нибудь] — a way out of the loop;
     - ``span`` (a week / month / season, "на днях", a deadline): [➡️ След. неделя] ([➡️ След. месяц] with ``month``)
       [📅 Выбрать день] [💤 Когда-нибудь];
     - ``series``: [⏰ 1 час] [⏹ Хватит повторять].
-    Reminders sent before had [⏰ 15 мин] / [🌙 Вечером]: those buttons keep working (``OccCb`` ``s15`` / ``eve``)."""
+    Reminders sent before had [⏰ 15 мин] / [⏰ 3 часа] / [🌙 Вечером]: those buttons keep working (``OccCb`` ``s15`` /
+    ``s180`` / ``eve``)."""
     if kind == "span":
         nxt = "nm" if month else "nw"
         row = [
             button("➡️ След. месяц" if month else "➡️ След. неделя", OccCb(a=nxt, id=occurrence_id)),
-            button("📅 Выбрать день", OccCb(a=OCC_PICK, id=occurrence_id)),
-            button("💤 Когда-нибудь", OccCb(a=OCC_SOMEDAY, id=occurrence_id)),
+            button(PICK_DAY_LABEL, OccCb(a=OCC_PICK, id=occurrence_id)),
+            button(SOMEDAY_LABEL, OccCb(a=OCC_SOMEDAY, id=occurrence_id)),
         ]
     elif kind == "series":
         row = [
             button("⏰ 1 час", OccCb(a="s60", id=occurrence_id)),
             button(STOP_SERIES_LABEL, OccCb(a=OCC_STOP, id=occurrence_id)),
         ]
-    else:
+    elif loop:
         row = [
             button("⏰ 1 час", OccCb(a="s60", id=occurrence_id)),
-            button("⏰ 3 часа", OccCb(a="s180", id=occurrence_id)),
-            button("📅 Завтра", OccCb(a="tmr", id=occurrence_id)),
+            button(PICK_DAY_LABEL, OccCb(a=OCC_PICK, id=occurrence_id)),
+            button(SOMEDAY_LABEL, OccCb(a=OCC_SOMEDAY, id=occurrence_id)),
+        ]
+    else:
+        later = (
+            button("☀️ Утром", OccCb(a=SNOOZE_MORNING, id=occurrence_id))
+            if evening
+            else button("📅 Завтра", OccCb(a="tmr", id=occurrence_id))
+        )
+        row = [
+            button("⏰ 30 мин", OccCb(a="s30", id=occurrence_id)),
+            button("⏰ 1 час", OccCb(a="s60", id=occurrence_id)),
+            later,
         ]
     return markup([button("✅ Готово", OccCb(a="done", id=occurrence_id), style="success")], row)
 
@@ -175,6 +203,11 @@ def stale_keyboard(item_id: int) -> InlineKeyboardMarkup:
 def undo_keyboard(raw_id: int, item_id: int) -> InlineKeyboardMarkup:
     """[↩️ Отменить] under an edit applied by description (docs/features/iteration-3.md §3)."""
     return markup([button(UNDO_LABEL, UndoCb(raw=raw_id, item=item_id))])
+
+
+def new_item_keyboard(raw_id: int, item_id: int) -> InlineKeyboardMarkup:
+    """[↩️ Нет, это новая запись] under a snooze read from a lone "через 5 минут" (``processor.not_a_snooze``)."""
+    return markup([button(NEW_ITEM_LABEL, NewCb(raw=raw_id, item=item_id))])
 
 
 def back_to_card_row(item_id: int) -> list[InlineKeyboardButton]:

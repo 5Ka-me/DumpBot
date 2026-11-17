@@ -51,7 +51,7 @@ def test_free_hosting_switches_are_off_by_default() -> None:
     settings = make()
     assert settings.migrate_on_start is False
     assert settings.keepalive_url == ""
-    assert settings.keepalive_interval_s == 600
+    assert settings.keepalive_interval_s == 270
 
 
 def test_free_hosting_switches_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -66,9 +66,12 @@ def test_free_hosting_switches_from_the_environment(monkeypatch: pytest.MonkeyPa
 
 def test_keepalive_limits_beat_the_idle_limit() -> None:
     assert KEEPALIVE_MIN_S <= KEEPALIVE_DEFAULT_S <= KEEPALIVE_MAX_S < RENDER_IDLE_S
+    # one lost ping still leaves room for the next one before the host's idle limit
+    assert 2 * KEEPALIVE_MAX_S < RENDER_IDLE_S
+    assert KEEPALIVE_MAX_S <= 420 and 240 <= KEEPALIVE_DEFAULT_S <= 300
 
 
-@pytest.mark.parametrize("value", [0, 59.9, 840.1, RENDER_IDLE_S, 1800])
+@pytest.mark.parametrize("value", [0, 59.9, 420.1, 840, RENDER_IDLE_S, 1800])
 def test_an_interval_out_of_limits_never_stops_the_bot(value: float) -> None:
     """Settings takes any interval: ``bot.app.default_keepalive`` keeps it within limits, and only when keep-alive is
     on. A bad KEEPALIVE_INTERVAL_S must not stop a bot (exit code 2) that may not even use keep-alive."""
@@ -76,7 +79,7 @@ def test_an_interval_out_of_limits_never_stops_the_bot(value: float) -> None:
     assert make(keepalive_interval_s=value, keepalive_url="https://dump-bot.onrender.com/healthz").keepalive_url
 
 
-@pytest.mark.parametrize(("raw", "expected"), [("900", 900), ("1800", 1800), ("0", 0), ("", 600), ("  ", 600)])
+@pytest.mark.parametrize(("raw", "expected"), [("900", 900), ("1800", 1800), ("0", 0), ("", 270), ("  ", 270)])
 def test_interval_from_the_environment(monkeypatch: pytest.MonkeyPatch, raw: str, expected: float) -> None:
     monkeypatch.setenv("KEEPALIVE_INTERVAL_S", raw)
     assert make().keepalive_interval_s == expected

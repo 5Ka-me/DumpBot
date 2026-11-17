@@ -223,12 +223,13 @@ async def test_a_reply_to_a_card(e2e: Any, engine: AsyncEngine, jobs: list[meter
     """An edit (a reply to the card) changes an item with a history: ``items.apply_patch`` locks the item, moves its
     occurrence, plans its reminders again, statement by statement, and the card shows its checklist and related
     items. Not reworked in this iteration: 19 waits warm (~3 s at 150 ms), the start of the job and the reply's
-    bookkeeping are the message path's."""
+    bookkeeping are the message path's. The reply says more than a new time, so the AI reads it (a bare "в 19:00" is
+    read by the code itself and answered with [↩️ Отменить]: no AI call at all, a few more waits for the undo)."""
     await warm_up(e2e, engine, jobs)
     first = await run(e2e, engine, jobs, text(e2e, "Позвонить маме в 18", task("Позвонить маме")))
     results: list[Run] = []
     for at in ("19:00", "19:30", "20:00", "20:30"):  # the first ones prepare the statements
-        words = f"лучше в {at}"
+        words = f"лучше в {at}, раньше не успею"
         when = {"text": f"в {at}", "time": at}
         e2e.ai.script(words, {"intent": "edit", "edit": {"action": "update", "when": when}})
         result = await run(e2e, engine, jobs, lambda words=words: e2e.tg.push_message(words, reply_to=first.card))

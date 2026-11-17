@@ -307,6 +307,162 @@ async def test_hung_await_exits_the_process(settings_factory, tg) -> None:
     await lifecycle.shutdown()
 
 
+class Notes:
+    """A fake ``services.health.Recorder``: records what it was told, in order; ``hang`` makes every write hang."""
+
+    def __init__(self, order: list[str] | None = None, *, hang: bool = False) -> None:
+        self.order = order if order is not None else []
+        self.hang = hang
+
+    async def _note(self, what: str) -> bool:
+        if self.hang:
+            await asyncio.Event().wait()
+        self.order.append(what)
+        return True
+
+    async def started(self) -> bool:
+        return await self._note("started")
+
+    async def exited(self, reason: str) -> bool:
+        return await self._note(f"exit:{reason}")
+
+    async def keepalive(self, error: str | None) -> bool:
+        return await self._note(f"keepalive:{error}")
+
+
+class FakeKeepAlive:
+    def __init__(self, order: list[str]) -> None:
+        self.order = order
+
+    def start(self) -> None:
+        self.order.append("keepalive")
+
+    async def stop(self) -> None:
+        self.order.append("keepalive stopped")
+
+
+async def test_web_and_keepalive_start_before_telegram_calls(settings_factory, tg) -> None:
+    settings = settings_factory()
+    bot = build_bot(settings, session=tg)
+    order: list[str] = []
+
+    class Web:
+        async def start(self) -> None:
+            order.append("web")
+
+        async def stop(self) -> None:
+            order.append("web stopped")
+
+    def runners(ctx: AppContext) -> dict[str, Any]:
+        order.append(f"runners (telegram calls so far: {len(tg.requests)})")
+        return {}
+
+    lifecycle = Lifecycle(
+        _ctx(settings, bot),
+        runners=runners,
+        web=lambda ctx: Web(),  # type: ignore[arg-type,return-value]
+        keepalive=FakeKeepAlive(order),  # type: ignore[arg-type]
+        recorder=Notes(order),  # type: ignore[arg-type]
+        exit_func=lambda code: None,
+    )
+    tg_calls_at_start: list[int] = []
+    real_start = lifecycle._start_web
+
+    async def start_web() -> None:
+        tg_calls_at_start.append(len(tg.requests))
+        await real_start()
+
+    lifecycle._start_web = start_web  # type: ignore[method-assign]
+    await lifecycle.startup(bot)
+    await lifecycle.shutdown()
+
+    assert tg_calls_at_start == [0]  # nothing asked of Telegram before the web server is up
+    assert order == [
+        "web",
+        "keepalive",
+        "started",
+        "runners (telegram calls so far: 2)",  # the command menu and the menu button
+        "exit:shutdown",
+        "keepalive stopped",
+        "web stopped",
+    ]
+
+
+async def test_crash_notes_the_reason_before_exiting(settings_factory, tg) -> None:
+    settings = settings_factory()
+    bot = build_bot(settings, session=tg)
+    exits: list[int] = []
+    order: list[str] = []
+    notes = Notes(order)
+
+    def exit_func(code: int) -> None:
+        order.append(f"exit {code}")
+        exits.append(code)
+
+    lifecycle = Lifecycle(
+        _ctx(settings, bot),
+        runners=Runners(fail="scheduler"),
+        exit_func=exit_func,
+        recorder=notes,  # type: ignore[arg-type]
+    )
+    await lifecycle.startup(bot)
+    for _ in range(100):
+        if exits:
+            break
+        await asyncio.sleep(0.01)
+    await lifecycle.shutdown()
+
+    assert order == ["started", "exit:crash", "exit 1"]  # shutdown after it notes nothing more
+
+
+async def test_a_hanging_note_does_not_hold_the_exit(settings_factory, tg, monkeypatch) -> None:
+    monkeypatch.setattr(app_module, "EXIT_NOTE_TIMEOUT_S", 0.05)
+    settings = settings_factory()
+    bot = build_bot(settings, session=tg)
+    exits: list[int] = []
+    notes = Notes()
+    lifecycle = Lifecycle(
+        _ctx(settings, bot),
+        runners=Runners(finish="jobs"),
+        exit_func=exits.append,
+        recorder=notes,  # type: ignore[arg-type]
+    )
+    await lifecycle.startup(bot)
+    notes.hang = True  # the DB stops answering after the start
+    for _ in range(200):
+        if exits:
+            break
+        await asyncio.sleep(0.01)
+    assert exits == [1]
+    lifecycle._stopping = True
+    for task in lifecycle.tasks.values():
+        task.cancel()
+
+
+async def test_a_stall_notes_the_reason_from_the_watchdog_thread(settings_factory, tg) -> None:
+    settings = settings_factory()
+    bot = build_bot(settings, session=tg)
+    ctx = _ctx(settings, bot)
+    clock = [0.0]
+    ctx.watchdog = Watchdog(check_every_s=0.01, monotonic=lambda: clock[0])
+    exits: list[int] = []
+    order: list[str] = []
+    lifecycle = Lifecycle(ctx, runners=Runners(), exit_func=exits.append, recorder=Notes(order))  # type: ignore[arg-type]
+
+    await lifecycle.startup(bot)
+    ctx.watchdog.watch("jobs", 60)
+    clock[0] += 30  # in two steps: one jump of over a minute looks like a sleeping PC
+    await asyncio.sleep(0.05)
+    clock[0] += 31
+    for _ in range(200):
+        if exits:
+            break
+        await asyncio.sleep(0.01)
+    assert exits == [1]
+    assert order == ["started", "exit:stall"]  # stored by the loop before the thread exited
+    await lifecycle.shutdown()
+
+
 async def test_setup_mode_skips_the_command_menu(settings_factory, tg) -> None:
     settings = settings_factory(owner_id=0)
     bot = build_bot(settings, session=tg)

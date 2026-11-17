@@ -251,7 +251,7 @@ async def test_done_by_a_reply_to_the_last_step_celebrates(ctx, add_raw, fake_ai
         now=t0,
     )
     [step] = await steps_of(db, created.item.id)
-    raw = await add_raw("готово", reply_item_id=step.id, message_id=800)
+    raw = await add_raw("готово, ключи отдал", reply_item_id=step.id, message_id=800)
     fake_ai.push({"intent": "edit", "edit": {"action": "done"}})
     await processor.handle_edit(ctx, {"raw_id": raw.id, "item_id": step.id})
     card, closed = bot.sent

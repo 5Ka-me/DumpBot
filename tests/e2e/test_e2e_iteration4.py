@@ -106,14 +106,16 @@ async def test_the_journal_of_a_day(e2e: Any) -> None:
 
     async def complete() -> list[Event] | None:
         rows = await _events(e2e)
-        return rows if len(rows) >= 4 else None
+        return rows if len(rows) >= 5 else None
 
     rows = await e2e.wait_db(complete, "the journal")
     assert summary(rows) == [
         ("command", None, None, None, "today"),
         ("reminder_sent", "reminder", item.id, occ.id, None),
         ("button", "reminder", item.id, occ.id, None),
+        ("digest_sent", "digest", None, None, None),  # silent: it only repeats the reminder (all done)
         ("digest_item", "digest", item.id, occ.id, None),
     ]
+    assert rows[3].data == {"digest": "evening", "silent": True, "reason": "repeats"}
     assert rows[2].data == {"action": "o:done", "cb": f"o:done:{occ.id}"}
-    assert rows[3].data == {"digest": "evening", "sec": "d"}
+    assert rows[4].data == {"digest": "evening", "sec": "d"}

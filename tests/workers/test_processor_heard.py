@@ -174,11 +174,11 @@ async def test_voice_reply_edit_card_shows_the_edits_transcript(ctx, add_voice, 
 
 async def test_voice_reply_delete_shows_what_was_heard(ctx, add_voice, fake_ai, bot, make_items, t0) -> None:
     [created] = await make_items({"kind": "idea", "title": "Подкаст"}, now=t0)
-    raw = await add_voice("удали", reply_item_id=created.item.id)
+    raw = await add_voice("удали эту идею", reply_item_id=created.item.id)
     fake_ai.push({"intent": "edit", "edit": {"action": "delete"}})
     await processor.handle_edit(ctx, {"raw_id": raw.id, "item_id": created.item.id})
     [card] = bot.sent
-    assert card["text"].split("\n") == ["🎤 «удали»", "🗑 Удалено: 💡 <s>Подкаст</s>"]
+    assert card["text"].split("\n") == ["🎤 «удали эту идею»", "🗑 Удалено: 💡 <s>Подкаст</s>"]
 
 
 async def test_heard_of_an_album_joins_its_voice_parts(add_raw, sessionmaker) -> None:

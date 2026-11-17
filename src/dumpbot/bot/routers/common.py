@@ -19,7 +19,7 @@ from dumpbot.bot.keyboards import button, markup
 from dumpbot.bot.states import ANSWER_TTL, ORIGIN_REMINDER, PROMPT_TTL, EditStates, SettingsStates, expired
 from dumpbot.db.models import Occurrence
 from dumpbot.domain.recurrence import describe_rrule_ru
-from dumpbot.services import items
+from dumpbot.services import items, stale
 
 if TYPE_CHECKING:
     from aiogram.fsm.context import FSMContext
@@ -87,11 +87,20 @@ async def prompt_origin_view(session: AsyncSession, data: dict[str, Any], prefs:
     if data.get("origin") == ORIGIN_REMINDER and isinstance(occ_id, int) and item.status != "deleted":
         occ = await session.get(Occurrence, occ_id)
         if occ is not None and occ.item_id == item.id and occ.status in ("open", "done"):
-            parent = await items.get_item(session, item.parent_id) if item.parent_id is not None else None
             if occ.status == "done":
                 return views.reminder_done(item, occ, prefs, now)
-            return views.reminder_message(item, occ, None, prefs, now, parent_title=parent.title if parent else None)
+            return await reminder_view(session, item, occ, prefs, now)
     return await card_view(session, item, prefs, now)
+
+
+async def reminder_view(session: AsyncSession, item: Item, occ: Occurrence, prefs: Prefs, now: datetime) -> views.View:
+    """A reminder message re-rendered (no reminder being sent): its parent named, and after ``SNOOZE_LOOP`` snoozes
+    "Откладываешь N-й раз" with the way out (``views.reminder_message``; a series is never counted)."""
+    parent = await items.get_item(session, item.parent_id) if item.parent_id is not None else None
+    snoozes = 0 if views.reminder_kind(item, occ) == "series" else await stale.snooze_count(session, item.id, occ.id)
+    return views.reminder_message(
+        item, occ, None, prefs, now, parent_title=parent.title if parent else None, snoozes=snoozes
+    )
 
 
 def message_id_of(callback: CallbackQuery) -> int | None:

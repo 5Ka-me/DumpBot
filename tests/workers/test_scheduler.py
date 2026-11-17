@@ -12,7 +12,7 @@ from aiogram.methods import SendMessage
 from sqlalchemy import update
 
 from dumpbot.bot.cbdata import DigestCb, ListCb, OccCb
-from dumpbot.db.models import Item, Occurrence, OnceKey, Reminder
+from dumpbot.db.models import Event, Item, Occurrence, OnceKey, Reminder
 from dumpbot.domain.prefs import Prefs
 from dumpbot.services import items
 from dumpbot.watchdog import Watchdog
@@ -85,7 +85,8 @@ async def test_due_reminder_is_sent_with_buttons_and_marked_sent(
     assert msg["text"] == "🔔 <b>Созвон</b>"  # no "через 5 мин": it comes at the item's time
     occ_id = meeting.occurrence.id
     assert OccCb(a="done", id=occ_id).pack() in buttons(msg)
-    assert OccCb(a="s180", id=occ_id).pack() in buttons(msg)  # iteration 4, §3: [⏰ 3 часа], no 🌙 any more
+    assert OccCb(a="s30", id=occ_id).pack() in buttons(msg)  # 2026-11: [⏰ 30 мин], no ⏰ 3 часа / 🌙 any more
+    assert OccCb(a="s180", id=occ_id).pack() not in buttons(msg)
     stored = await get(Reminder, reminder.id)
     assert (stored.status, stored.sent_at, stored.tg_message_id, stored.claimed_at) == ("sent", now, 9001, None)
     [bm] = await bot_messages()
@@ -93,6 +94,32 @@ async def test_due_reminder_is_sent_with_buttons_and_marked_sent(
 
     await scheduler.tick(now + timedelta(seconds=30))
     assert len(bot.sent) == 1
+
+
+async def test_a_reminder_snoozed_three_times_offers_the_way_out(
+    ctx, no_digests, meeting, bot, frozen, local, sessionmaker
+) -> None:
+    """The snooze loop (2026-11): after the third snooze press of the occurrence (the journal) its next reminder says
+    "🔁 Откладываешь 3-й раз" with [⏰ 1 час] [📅 Выбрать день] [💤 Когда-нибудь]."""
+    occ_id = meeting.occurrence.id
+    async with sessionmaker() as session:
+        for n, action in enumerate(("o:s60", "o:s30", "o:s60")):
+            session.add(
+                Event(
+                    type="button",
+                    item_id=meeting.item.id,
+                    occurrence_id=occ_id,
+                    created_at=local(2026, 10, 6, 10, 10 + n),
+                    data={"action": action},
+                )
+            )
+        await session.commit()
+
+    await Scheduler(ctx).tick(frozen.set(local(2026, 10, 6, 10, 55)))
+
+    [msg] = bot.sent
+    assert msg["text"] == "🔔 <b>Созвон</b>\n🔁 Откладываешь 3-й раз"
+    assert buttons(msg) == [OccCb(a=a, id=occ_id).pack() for a in ("done", "s60", "pick", "smd")]
 
 
 async def test_stale_reminder_beyond_grace_is_missed(ctx, no_digests, meeting, bot, local, get) -> None:

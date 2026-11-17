@@ -25,6 +25,7 @@ from dumpbot.bot.cbdata import (
     ItemCb,
     KindCb,
     ListCb,
+    NewCb,
     OccCb,
     PickCb,
     SetCb,
@@ -47,7 +48,7 @@ def _roundtrip(cb: CallbackData) -> str:
 def test_prefixes_are_unique_and_short():
     prefixes = [cls.__prefix__ for cls in ALL_CALLBACKS]
     # "l" (LeadCb) is retired: never reuse it
-    assert prefixes == ["i", "o", "k", "a", "p", "d", "s", "c", "ld", "u", "vr", "dy", "st"]
+    assert prefixes == ["i", "o", "k", "a", "p", "d", "s", "c", "ld", "u", "vr", "dy", "st", "nn"]
     assert len(set(prefixes)) == len(prefixes)
 
 
@@ -86,9 +87,15 @@ def test_occurrence_actions(action: str):
 
 
 def test_snooze_minutes_cover_snooze_actions():
-    # iteration 4, §3: ⏰ 3 часа; s15 and 🌙 eve live on in reminders sent before
-    assert SNOOZE_MINUTES == {"s15": 15, "s60": 60, "s180": 180, "tmr": None}
-    assert SNOOZE_ACTIONS - set(SNOOZE_MINUTES) == {"eve"}  # 🌙 today's evening slot
+    # 2026-11: ⏰ 30 мин instead of ⏰ 3 часа; s15, s180 and 🌙 eve live on in reminders sent before
+    assert SNOOZE_MINUTES == {"s15": 15, "s30": 30, "s60": 60, "s180": 180, "tmr": None}
+    assert SNOOZE_ACTIONS - set(SNOOZE_MINUTES) == {"eve", "mrn"}  # 🌙 today's evening, ☀️ tomorrow's morning slot
+
+
+@pytest.mark.parametrize("data", ["o:s15:7", "o:s180:7", "o:eve:7", "o:s60:7", "o:tmr:7"])
+def test_old_snooze_buttons_still_decode(data: str):
+    cb = OccCb.unpack(data)
+    assert cb.a in OCC_ACTIONS and cb.id == 7
 
 
 def test_occurrence_actions_match_contract():
@@ -127,6 +134,14 @@ async def test_undo_button_fits_and_matches_only_its_filter():
     data = UndoCb(raw=7, item=12).pack()
     assert await UndoCb.filter()(_query(data)) == {"callback_data": UndoCb(raw=7, item=12)}
     assert await PickCb.filter()(_query(data)) is False
+
+
+async def test_new_item_button_fits_and_matches_only_its_filter():
+    """[↩️ Нет, это новая запись] under a snooze read from a lone "через 5 минут" (docs/analysis/usage-2026-11.md)."""
+    assert _roundtrip(NewCb(raw=BIG * 1000, item=BIG * 1000)) == f"nn:{BIG * 1000}:{BIG * 1000}"
+    data = NewCb(raw=7, item=12).pack()
+    assert await NewCb.filter()(_query(data)) == {"callback_data": NewCb(raw=7, item=12)}
+    assert await UndoCb.filter()(_query(data)) is False
 
 
 @pytest.mark.parametrize("kind", KINDS)

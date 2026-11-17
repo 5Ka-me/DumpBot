@@ -27,6 +27,35 @@ def _cb(n: int, item: int, occ: int, *, s: str, a: str = "done") -> str:
 # --- the notice after a downtime (§5) ----------------------------------------------------------------------------
 
 
+def test_downtime_notice_for_a_long_gap_that_affected_nothing(prefs, at, check_view):
+    text, markup = check_view(views.downtime_notice(at(2026, 10, 5, 22, 10), at(2026, 10, 6, 8, 30), prefs))
+    assert text == "😴 Меня не было с вчера 22:10 до 08:30 (10 ч 20 мин). Напоминания и дайджесты это не задело."
+    assert markup is None
+
+
+def test_downtime_notice_names_a_lost_morning_digest(prefs, at, check_view):
+    text, _ = check_view(
+        views.downtime_notice(at(2026, 10, 6, 6, 0), at(2026, 10, 6, 12, 30), prefs, lost_morning=True)
+    )
+    assert text == (
+        "😴 Меня не было с 06:00 до 12:30 (компьютер спал?). Утренний дайджест не прислал — дела на сегодня в /today."
+    )
+
+
+def test_downtime_notice_names_the_last_exit(prefs, at, check_view):
+    text, _ = check_view(
+        views.downtime_notice(at(2026, 10, 6, 10, 0), at(2026, 10, 6, 10, 45), prefs, late=2, exit_reason="crash")
+    )
+    assert text == (
+        "😴 Меня не было с 10:00 до 10:45 (45 мин). Причина: упала фоновая задача — бот перезапустился. "
+        "Опоздало напоминаний: 2."
+    )
+    unknown, _ = check_view(
+        views.downtime_notice(at(2026, 10, 6, 10, 0), at(2026, 10, 6, 10, 45), prefs, late=2, exit_reason="<kill>")
+    )
+    assert unknown == "😴 Меня не было с 10:00 до 10:45 (компьютер спал?). Опоздало напоминаний: 2."
+
+
 def test_downtime_notice_as_in_the_spec(prefs, at, check_view):
     text, _ = check_view(
         views.downtime_notice(

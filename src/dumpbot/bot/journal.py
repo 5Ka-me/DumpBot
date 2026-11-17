@@ -7,8 +7,11 @@
   event after a press was handled — the action of its callback data (``o:done``, ``ld:undo``, ``s:stt_mode``), the
   item / occurrence it names, and as the source the purpose of the bot message it is on (reminder, digest, list,
   card, …). A press whose handler failed is journaled with the error type. A press that moves the item to another
-  day (``MOVE_ACTIONS``: [📅 Завтра], [➡️ След. неделя / месяц], a day of the picker) is marked ``"move": true`` —
-  the stale-items check counts those (docs/features/iteration-4.md §4).
+  day (``MOVE_ACTIONS``: [📅 Завтра], [☀️ Утром], [➡️ След. неделя / месяц], a day of the picker) is marked
+  ``"move": true`` — the stale-items check counts those (docs/features/iteration-4.md §4). A handler that took the press
+  but changed nothing (an old 🌙 after the evening, a reminder no longer open, a day of the picker that has passed)
+  says so in the ``JOURNAL_NOTE`` dict it gets (``noop``): the press is journaled ``"noop": true`` and is no move —
+  nor a snooze (``services.stale``).
 
 Both write after the handler (the reply / toast is out already) and never fail the update: ``events.record``
 swallows its errors.
@@ -48,9 +51,12 @@ ITEM_FIELD: Final[dict[type[CallbackData], str]] = {
     StaleCb: "id",
 }
 OCC_FIELD: Final[dict[type[CallbackData], str]] = {OccCb: "id", ListCb: "o", DayCb: "id"}
-# Presses that move the item to another day (``button_action`` codes): to tomorrow, to the next week / month, to a
-# day of the picker. Snoozing by hours is not a move.
-MOVE_ACTIONS: Final = frozenset({"o:tmr", "o:nw", "o:nm", "dy"})
+# The handler's note about the press (``handler(..., journal_note: dict)``): ``NOOP`` = it changed nothing.
+JOURNAL_NOTE: Final = "journal_note"
+NOOP: Final = events.NOOP
+# Presses that move the item to another day (``button_action`` codes): to tomorrow (its time / the morning), to the
+# next week / month, to a day of the picker. Snoozing by hours is not a move.
+MOVE_ACTIONS: Final = frozenset({"o:tmr", "o:mrn", "o:nw", "o:nm", "dy"})
 
 
 class CommandJournal(BaseMiddleware):
@@ -74,21 +80,26 @@ class ButtonJournal(BaseMiddleware):
     """``button`` event after a callback query handler (whichever router it is in)."""
 
     async def __call__(self, handler: Handler, event: TelegramObject, data: dict[str, Any]) -> Any:
+        note: dict[str, Any] = {}
+        data[JOURNAL_NOTE] = note
         try:
             result = await handler(event, data)
         except Exception as e:
-            await self._record(event, data, error=type(e).__name__)
+            await self._record(event, data, note, error=type(e).__name__)
             raise
-        await self._record(event, data)
+        await self._record(event, data, note)
         return result
 
     @staticmethod
-    async def _record(event: TelegramObject, data: dict[str, Any], *, error: str | None = None) -> None:
+    async def _record(
+        event: TelegramObject, data: dict[str, Any], note: dict[str, Any], *, error: str | None = None
+    ) -> None:
         ctx: AppContext | None = data.get("ctx")
         if ctx is None or not isinstance(event, CallbackQuery):
             return
         try:
-            entry = button_entry(event, data.get("callback_data"), chat_id=ctx.chat_id, error=error)
+            noop = bool(note.get(NOOP))
+            entry = button_entry(event, data.get("callback_data"), chat_id=ctx.chat_id, error=error, noop=noop)
         except Exception as e:  # never let the journal break a button
             log.warning("could not describe a button press for the journal: %s", type(e).__name__)
             return
@@ -108,10 +119,11 @@ def command_name(text: str, *, known: Collection[str] | None = None) -> str | No
 
 
 def button_entry(
-    callback: CallbackQuery, callback_data: Any, *, chat_id: int, error: str | None = None
+    callback: CallbackQuery, callback_data: Any, *, chat_id: int, error: str | None = None, noop: bool = False
 ) -> events.Entry:
     """The ``button`` event of a press: action, ids, the raw callback data (ids and short codes only, by design of
-    ``bot.cbdata``) and the bot message it was on (its purpose becomes the source)."""
+    ``bot.cbdata``) and the bot message it was on (its purpose becomes the source); ``noop``: the handler changed
+    nothing (no move then)."""
     raw = callback.data or ""
     item_id = occurrence_id = None
     if isinstance(callback_data, CallbackData):
@@ -121,7 +133,9 @@ def button_entry(
     else:  # a button of an older version or unknown data: its first two parts
         action = ":".join(raw.split(":")[:2])
     info: dict[str, Any] = {"action": action[:ACTION_MAX], "cb": raw}
-    if action in MOVE_ACTIONS and error is None:
+    if noop:
+        info[NOOP] = True
+    elif action in MOVE_ACTIONS and error is None:
         info[events.MOVE] = True
     if error is not None:
         info["error"] = error

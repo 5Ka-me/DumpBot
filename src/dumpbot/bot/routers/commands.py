@@ -28,7 +28,7 @@ from dumpbot.bot import lists, sender, views
 from dumpbot.bot.cbdata import LIST_TASKS, LIST_TODAY
 from dumpbot.bot.journal import CommandJournal
 from dumpbot.bot.routers import common
-from dumpbot.services import ingest, query
+from dumpbot.services import health, ingest, query
 
 if TYPE_CHECKING:
     from aiogram.fsm.context import FSMContext
@@ -191,7 +191,8 @@ async def cmd_settings(message: Message, ctx: AppContext) -> None:
 
 async def cmd_usage(message: Message, ctx: AppContext) -> None:
     async def load(session: AsyncSession, prefs: Prefs, now: datetime) -> views.View:
-        return views.usage_text(await query.usage_summary(session, prefs, now)), None
+        summary = await query.usage_summary(session, prefs, now)
+        return views.usage_text(summary, views.health_lines(await health.load(session), prefs, now)), None
 
     await _send_list(ctx, load, purpose="usage")
 

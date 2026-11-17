@@ -14,7 +14,7 @@ from aiogram.methods import SendMessage
 
 from dumpbot.db.models import AppState, OnceKey, Reminder
 from dumpbot.domain.prefs import Prefs
-from dumpbot.services import digest, items
+from dumpbot.services import app_state, digest, health, items
 from dumpbot.workers import scheduler as scheduler_module
 from dumpbot.workers.scheduler import DOWNTIME_KEY, LAST_TICK_KEY, Scheduler
 
@@ -94,6 +94,73 @@ async def test_no_notice_when_the_gap_affected_nothing(ctx, no_digests, bot, loc
     await scheduler.tick(local(2026, 10, 6, 14, 0))
     assert scheduler.downtime is None
     assert bot.sent == []
+
+
+# --- a long gap alone, and why the bot was down ---------------------------------------------------------------------
+
+
+def _notice_after(ctx, minutes: float) -> None:
+    ctx.settings = ctx.settings.model_copy(update={"downtime_notice_after_min": minutes})
+
+
+async def _store_exit(sessionmaker, at, reason: str) -> None:
+    async with sessionmaker() as session:
+        await app_state.put(session, health.PROCESS_EXIT_KEY, {"at": at.isoformat(), "reason": reason})
+        await session.commit()
+
+
+async def test_a_long_gap_gets_a_silent_notice_even_if_it_affected_nothing(ctx, no_digests, bot, local, get) -> None:
+    _notice_after(ctx, 30)
+    scheduler = Scheduler(ctx)
+    await scheduler.tick(local(2026, 10, 6, 10, 0))
+    await scheduler.tick(local(2026, 10, 6, 14, 0))
+    [notice] = bot.sent
+    assert notice["text"] == "😴 Меня не было с 10:00 до 14:00 (4 ч). Напоминания и дайджесты это не задело."
+    assert notice["disable_notification"] is True
+    assert scheduler.downtime is None and await get(AppState, DOWNTIME_KEY) is None
+
+
+async def test_a_gap_under_the_threshold_alone_gets_no_notice(ctx, no_digests, bot, local) -> None:
+    _notice_after(ctx, 30)
+    scheduler = Scheduler(ctx)
+    await scheduler.tick(local(2026, 10, 6, 10, 0))
+    await scheduler.tick(local(2026, 10, 6, 10, 25))  # a downtime (over GAP_AFTER), but under 30 min
+    assert scheduler.downtime is None
+    assert bot.sent == []
+
+
+async def test_the_notice_names_the_last_exit_in_the_gap(ctx, sessionmaker, no_digests, bot, local) -> None:
+    _notice_after(ctx, 30)
+    scheduler = Scheduler(ctx)
+    await scheduler.tick(local(2026, 10, 6, 10, 0))
+    await _store_exit(sessionmaker, local(2026, 10, 6, 10, 0, 20), "shutdown")  # SIGTERM right after that tick
+    await scheduler.tick(local(2026, 10, 6, 11, 30))
+    [notice] = bot.sent
+    assert notice["text"] == (
+        "😴 Меня не было с 10:00 до 11:30 (1 ч 30 мин). Причина: штатная остановка (хостинг усыпил или перезапустил "
+        "сервис, или его остановили). Напоминания и дайджесты это не задело."
+    )
+
+
+async def test_an_old_exit_does_not_explain_a_gap(ctx, sessionmaker, no_digests, make_items, t0, bot, local) -> None:
+    await make_items({"kind": "event", "title": "Созвон", "when": {"time": "12:00"}}, now=t0)
+    await _store_exit(sessionmaker, local(2026, 10, 5, 22, 0), "crash")  # a day before the gap
+    scheduler = Scheduler(ctx)
+    await scheduler.tick(local(2026, 10, 6, 10, 0))
+    await scheduler.tick(local(2026, 10, 6, 14, 0))
+    assert bot.sent[-1]["text"] == "😴 Меня не было с 10:00 до 14:00 (компьютер спал?). Опоздало напоминаний: 1."
+
+
+async def test_an_affected_gap_names_the_crash(ctx, sessionmaker, no_digests, make_items, t0, bot, local) -> None:
+    await make_items({"kind": "event", "title": "Созвон", "when": {"time": "12:00"}}, now=t0)
+    scheduler = Scheduler(ctx)
+    await scheduler.tick(local(2026, 10, 6, 10, 0))
+    await _store_exit(sessionmaker, local(2026, 10, 6, 11, 0), "stall")
+    await scheduler.tick(local(2026, 10, 6, 14, 0))
+    assert bot.sent[-1]["text"] == (
+        "😴 Меня не было с 10:00 до 14:00 (4 ч). Причина: завис фоновый цикл — бот перезапустился. "
+        "Опоздало напоминаний: 1."
+    )
 
 
 async def test_a_short_gap_is_no_downtime(ctx, no_digests, make_items, t0, bot, local) -> None:
@@ -303,6 +370,39 @@ async def test_digest_window_in_quiet_hours_after_a_late_evening_time(ctx, set_p
     await scheduler.tick(local(2026, 10, 6, 23, 10))
     assert texts(bot)[-1].endswith("Итог дня — в утреннем дайджесте.")
     assert await get(OnceKey, digest.folded_key(local(2026, 10, 6, 12, 0).date())) is not None
+
+
+# --- the lost morning digest -----------------------------------------------------------------------------------------
+
+
+async def test_a_morning_digest_lost_to_the_gap_is_named_in_the_notice(ctx, make_items, t0, bot, local) -> None:
+    """Down 06:00-12:30: the 09:00 digest's window (09:00-12:00) closed meanwhile; no reminder fell into the gap."""
+    _notice_after(ctx, 30)
+    await make_items({"kind": "task", "title": "Купить хлеб", "when": {"time": "15:00"}}, now=t0)
+    scheduler = Scheduler(ctx)
+    await scheduler.tick(local(2026, 10, 6, 6, 0))
+    await scheduler.tick(local(2026, 10, 6, 12, 30))
+    [notice] = texts(bot)
+    assert notice == (
+        "😴 Меня не было с 06:00 до 12:30 (компьютер спал?). Утренний дайджест не прислал — дела на сегодня в /today."
+    )
+    assert "не задело" not in notice
+
+
+async def test_an_empty_morning_digest_is_not_lost(ctx, bot, local) -> None:
+    scheduler = Scheduler(ctx)
+    await scheduler.tick(local(2026, 10, 6, 6, 0))
+    await scheduler.tick(local(2026, 10, 6, 12, 30))  # nothing to report this morning: nothing lost
+    assert bot.sent == [] and scheduler.downtime is None
+
+
+async def test_a_morning_digest_sent_before_the_gap_is_not_lost(ctx, make_items, t0, bot, local) -> None:
+    await make_items({"kind": "task", "title": "Купить хлеб", "when": {"time": "15:00"}}, now=t0)
+    scheduler = Scheduler(ctx)
+    await scheduler.tick(local(2026, 10, 6, 9, 0))  # the morning digest goes out on time
+    assert len(bot.sent) == 1
+    await scheduler.tick(local(2026, 10, 6, 12, 30))  # a gap after it
+    assert len(bot.sent) == 1 and scheduler.downtime is None
 
 
 async def test_held_reminder_not_lost_to_the_grace_but_lost_to_a_second_long_gap(

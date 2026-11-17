@@ -50,6 +50,7 @@ __all__ = [
     "next_series_due",
     "notify_due",
     "period_bounds",
+    "pin_day",
     "plan_reminders",
     "resolve_item",
     "resolve_range",
@@ -88,6 +89,8 @@ _AUTO_PRECISIONS: Final[frozenset[str]] = frozenset({"date", "default", "fallbac
 _DEADLINE_PRECISIONS: Final[frozenset[str]] = frozenset({"exact", "slot", "date", "fallback"})
 _NO_DUE_PRECISIONS: Final[frozenset[str]] = frozenset({"none", "someday"})
 _MONTH_RE = re.compile(r"^(\d{4})-(\d{2})$")
+_EXPLICIT_DATE_RE = re.compile(r"^(\d{4}-)?\d{2}-\d{2}$")
+_DAY_OF_MONTH_RE = re.compile(r"^d(-1|[1-9]|[12]\d|3[01])$")
 _SEASON_FIRST_MONTH: Final[dict[str, int]] = {"spring": 3, "summer": 6, "autumn": 9, "winter": 12}  # 3 months each
 _PERIOD_KINDS: Final[dict[str, str]] = {
     "this_week": "week",
@@ -177,6 +180,7 @@ def resolve_when(when: When, now: datetime, prefs: Prefs) -> WhenResult:
     (``text`` says by the span, not by its end, and the span has not begun) -> its first day.
     """
     now_utc = _as_utc(now)
+    when = pin_day(when, now_utc, prefs)
     if when.at:
         return _resolve_at(when.at, now_utc, prefs)
     if when.in_min:
@@ -355,6 +359,17 @@ def tonight(now: datetime, prefs: Prefs) -> datetime:
     return localize(local.date(), prefs.slot_evening, prefs.zone).astimezone(UTC)
 
 
+def tomorrow_morning(now: datetime, prefs: Prefs) -> datetime:
+    """The morning ahead: ``prefs.slot_morning`` of the day "завтра" means at ``now`` (``tomorrow``: after midnight,
+    before ``night_cutoff``, the day that has just started), or of the day after if that moment has passed (aware
+    UTC). [☀️ Утром] of a reminder moves the item there."""
+    day = tomorrow(now, prefs)
+    at = localize(day, prefs.slot_morning, prefs.zone).astimezone(UTC)
+    if at <= _as_utc(now):
+        at = localize(day + timedelta(days=1), prefs.slot_morning, prefs.zone).astimezone(UTC)
+    return at
+
+
 def period_bounds(period: str, now: datetime, prefs: Prefs) -> tuple[date, date]:
     """Local dates [start, end] (both inclusive) of a fuzzy span at ``now``.
 
@@ -394,6 +409,7 @@ def when_period(when: When, now: datetime, prefs: Prefs) -> tuple[str | None, da
     week / month / season / soon come with their dates (``period_bounds``), someday without. A deadline
     "до конца недели" (role ``deadline``) is a plain date, and ``at`` / ``in_min`` win over a period.
     """
+    when = pin_day(when, now, prefs)
     period = when.period
     if not period or when.at or when.in_min:
         return None, None, None
@@ -409,6 +425,51 @@ def when_period(when: When, now: datetime, prefs: Prefs) -> tuple[str | None, da
     except ValueError:
         return None, None, None
     return kind, start, end
+
+
+def pin_day(when: When, now: datetime, prefs: Prefs) -> When:
+    """A concrete day beats a fuzzy span: the When without ``period``, with the day pinned inside the span.
+
+    The model sometimes sends both for one date: "17 декабря" -> day "d17" + period "2026-12". Left as is, the span
+    wins (``resolve_when`` priority) and a dated reminder becomes "sometime in December". A day of the month (dN,
+    d-1 = last) or a weekday becomes the first such date of the span not in the past; an explicit date (MM-DD,
+    YYYY-MM-DD) just drops the span. A relative day (+N, "next FR"), "weekend" and the spans someday / soon are left
+    alone: there the span wins as before ("в выходные в декабре" is still a span).
+    """
+    period, day = when.period, when.day
+    if not period or not day or period in ("someday", "soon") or day == "weekend" or when.at or when.in_min:
+        return when
+    if _EXPLICIT_DATE_RE.match(day):
+        return when.model_copy(update={"period": None})
+    if not (_DAY_OF_MONTH_RE.match(day) or day in _DAY_CODES):
+        return when  # "+1", "next FR" next to a span: a stray guess, the span wins as before
+    pinned = _day_in_span(day, period, now, prefs)
+    return when.model_copy(update={"period": None, "day": pinned.isoformat() if pinned else day})
+
+
+def _day_in_span(day: str, period: str, now: datetime, prefs: Prefs) -> date | None:
+    """The first date of ``period`` (from today on) that ``day`` (dN or a plain weekday) names, else None."""
+    dom = _DAY_OF_MONTH_RE.match(day)
+    weekday = day if day in _DAY_CODES else None
+    if dom is None and weekday is None:
+        return None
+    try:
+        start, end = period_bounds(period, now, prefs)
+    except ValueError:
+        return None
+    today = _as_utc(now).astimezone(prefs.zone).date()
+    d = max(start, today)
+    while d <= end:
+        if weekday is not None:
+            if d.weekday() == _DAY_CODES.index(weekday):
+                return d
+        else:
+            n = int(dom[1])  # type: ignore[index]
+            last = (d.replace(day=1) + relativedelta(months=1) - timedelta(days=1)).day
+            if d.day == (last if n == -1 else n):
+                return d
+        d += timedelta(days=1)
+    return None
 
 
 def resolve_range(spec_range: str, now: datetime, prefs: Prefs) -> tuple[datetime, datetime]:

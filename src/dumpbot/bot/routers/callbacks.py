@@ -26,6 +26,13 @@ closes the item (its current instance), [💤 Когда-нибудь] takes its
 Вернуть]), [Оставить] changes nothing — the press itself is the action that starts the count afresh. The weekly review
 (§6) is one more list of [✅ N] (``ListCb`` kind ``w``).
 
+2026-11 (docs/analysis/usage-2026-11.md): [⏰ 30 мин] (``s30``) replaces [⏰ 3 часа] on new reminders (``s180`` still
+works); [☀️ Утром] (``mrn``, offered from 18:00) moves the item to tomorrow's ``slot_morning``
+(``timeresolve.tomorrow_morning``). A reminder re-rendered here (↩️, ← Назад) counts the snoozes of its occurrence like
+the scheduler does (``common.reminder_view``): from the third one it offers the way out of the loop.
+[↩️ Нет, это новая запись] (``NewCb``) under a snooze read from a lone "через 5 минут" undoes it and processes the
+message again as a new one (``processor.not_a_snooze``).
+
 ``ItemCb`` time/title/tags (text-input dialogs) live in the ``edit`` router and ``SetCb`` in ``settings``.
 """
 
@@ -43,7 +50,7 @@ from aiogram.types import CallbackQuery, Message
 
 from dumpbot import clock
 from dumpbot.ai.schemas import EditPatch, When
-from dumpbot.bot import cards, lists, sender, views
+from dumpbot.bot import cards, journal, lists, sender, views
 from dumpbot.bot.cbdata import (
     DIGEST_ACTIONS,
     DIGEST_DAY_FMT,
@@ -59,6 +66,7 @@ from dumpbot.bot.cbdata import (
     SNOOZE_ACTIONS,
     SNOOZE_EVENING,
     SNOOZE_MINUTES,
+    SNOOZE_MORNING,
     STALE_ACTIONS,
     STALE_DELETE,
     STALE_DONE,
@@ -71,6 +79,7 @@ from dumpbot.bot.cbdata import (
     ItemCb,
     KindCb,
     ListCb,
+    NewCb,
     OccCb,
     PickCb,
     StaleCb,
@@ -104,6 +113,8 @@ UNDO_ALREADY: Final = "Уже отменено"
 UNDO_STALE: Final = "🤷 Запись уже изменилась — отменить нельзя"
 AGAIN_QUEUED: Final = "🔁 Распознаю ещё раз"
 AGAIN_ALREADY: Final = "Уже распознаю ещё раз…"
+NEW_ITEM_QUEUED: Final = "↩️ Сохраняю как новую запись"
+NEW_ITEM_ALREADY: Final = "Уже сохраняю как новую запись…"
 ALREADY_DONE: Final = "Уже сделано"
 NOT_ACTUAL: Final = "Напоминание уже неактуально"
 STOPPED: Final = "⏹ Повтор остановлен"
@@ -125,6 +136,7 @@ class Outcome:
     wake_jobs: bool = False
     # New card messages to send after the edit (🔗 Похожее): (view, item id, occurrence id).
     cards: list[tuple[views.View, int, int | None]] = field(default_factory=list)
+    noop: bool = False  # the press changed nothing: journaled so, no snooze nor move (``bot.journal``)
 
 
 Op = Callable[["AsyncSession", "Prefs", datetime], Awaitable[Outcome]]
@@ -141,6 +153,7 @@ def make_router() -> Router:
     router.callback_query.register(on_list, ListCb.filter())
     router.callback_query.register(on_undo, UndoCb.filter())
     router.callback_query.register(on_again, AgainCb.filter())
+    router.callback_query.register(on_new_item, NewCb.filter())
     router.callback_query.register(on_day, DayCb.filter())
     router.callback_query.register(on_stale_answer, StaleCb.filter())
     router.callback_query.register(on_digest, DigestCb.filter(F.a.in_(DIGEST_ACTIONS)))
@@ -150,8 +163,9 @@ def make_router() -> Router:
     return router
 
 
-async def run(callback: CallbackQuery, ctx: AppContext, op: Op) -> None:
-    """Run ``op`` in one transaction, then toast + edit in place + new cards + checklist follow-ups + wake-ups."""
+async def run(callback: CallbackQuery, ctx: AppContext, op: Op, note: dict[str, Any] | None = None) -> None:
+    """Run ``op`` in one transaction, then toast + edit in place + new cards + checklist follow-ups + wake-ups.
+    ``note``: the journal's note about the press (``bot.journal.JOURNAL_NOTE``), told when it changed nothing."""
     now = clock.utcnow()
     try:
         async with ctx.sessionmaker() as session:
@@ -160,8 +174,12 @@ async def run(callback: CallbackQuery, ctx: AppContext, op: Op) -> None:
             await session.commit()
             parent_events = items.take_parent_events(session)
     except items.NotFoundError:
+        if note is not None:
+            note[journal.NOOP] = True
         await common.answer(callback, common.NOT_FOUND)
         return
+    if outcome.noop and note is not None:
+        note[journal.NOOP] = True
     await common.answer(callback, outcome.toast)
     message_id = common.message_id_of(callback)
     if outcome.view is not None:
@@ -178,9 +196,13 @@ async def run(callback: CallbackQuery, ctx: AppContext, op: Op) -> None:
 # --- occurrences: done / undone / snooze (cards and reminders) ---------------------------------------------------
 
 
-async def on_occ(callback: CallbackQuery, callback_data: OccCb, ctx: AppContext) -> None:
+async def on_occ(
+    callback: CallbackQuery, callback_data: OccCb, ctx: AppContext, journal_note: dict[str, Any] | None = None
+) -> None:
     action = callback_data.a
     if action not in OCC_ACTIONS:
+        if journal_note is not None:
+            journal_note[journal.NOOP] = True
         await common.answer(callback, common.STALE)
         return
     message_id = common.message_id_of(callback)
@@ -191,7 +213,7 @@ async def on_occ(callback: CallbackQuery, callback_data: OccCb, ctx: AppContext)
             raise items.NotFoundError(f"occurrence {callback_data.id} not found")
         item = await common.get_item(session, occ.item_id)
         if item.status == "deleted":
-            return Outcome(views.deleted_card(item), common.DELETED)
+            return Outcome(views.deleted_card(item), common.DELETED, noop=True)
         if action in ("done", "undone"):  # also on cards (told apart by bot_messages); the other ones: reminders
             on_reminder = await common.purpose_of(session, ctx, message_id) == "reminder"
             mark = _done if action == "done" else _undone
@@ -202,7 +224,7 @@ async def on_occ(callback: CallbackQuery, callback_data: OccCb, ctx: AppContext)
             return await _snooze(session, item, occ, action, prefs, now)
         return await _reminder_action(session, item, occ, action, prefs, now)
 
-    await run(callback, ctx, op)
+    await run(callback, ctx, op, journal_note)
 
 
 async def _done(
@@ -232,7 +254,7 @@ async def _undone(
 ) -> Outcome:
     occ = await items.mark_undone(session, occ.id, prefs=prefs, now=now)
     if on_reminder:
-        view = views.reminder_message(item, occ, None, prefs, now, parent_title=await _parent_title(session, item))
+        view = await common.reminder_view(session, item, occ, prefs, now)
     else:
         view = await cards.render_card(session, item, occ, await items.pending_reminders(session, occ.id), prefs, now)
     return Outcome(view, "↩️ Не сделано", wake_scheduler=True)
@@ -246,9 +268,9 @@ async def _parent_title(session: AsyncSession, item: Item) -> str | None:
 def _not_open(item: Item, occ: Occurrence, prefs: Prefs, now: datetime) -> Outcome | None:
     """A reminder button pressed when its occurrence is no longer open: done -> the done view, otherwise a toast."""
     if occ.status == "done":
-        return Outcome(views.reminder_done(item, occ, prefs, now), ALREADY_DONE)
+        return Outcome(views.reminder_done(item, occ, prefs, now), ALREADY_DONE, noop=True)
     if occ.status != "open":
-        return Outcome(None, NOT_ACTUAL)
+        return Outcome(None, NOT_ACTUAL, noop=True)
     return None
 
 
@@ -260,11 +282,15 @@ async def _snooze(
     if action == SNOOZE_EVENING:
         tonight = timeresolve.tonight(now, prefs)
         if tonight <= now:  # an old reminder pressed after the evening slot: the other buttons instead
-            parent_title = await _parent_title(session, item)
-            view = views.reminder_message(item, occ, None, prefs, now, parent_title=parent_title)
-            return Outcome(view, EVENING_PASSED)
+            view = await common.reminder_view(session, item, occ, prefs, now)
+            return Outcome(view, EVENING_PASSED, noop=True)
         reminder = await items.snooze(session, occ.id, at=tonight, prefs=prefs, now=now)
         toast = f"🌙 Напомню {fmt_dt(reminder.fire_at, prefs.zone, now=now)}"
+    elif action == SNOOZE_MORNING:
+        reminder = await items.snooze(
+            session, occ.id, at=timeresolve.tomorrow_morning(now, prefs), prefs=prefs, now=now
+        )
+        toast = f"☀️ Напомню {fmt_dt(reminder.fire_at, prefs.zone, now=now)}"
     else:
         minutes = SNOOZE_MINUTES[action]
         reminder = await items.snooze(session, occ.id, minutes=minutes, tomorrow=minutes is None, prefs=prefs, now=now)
@@ -282,9 +308,9 @@ async def _reminder_action(
     [💤 Когда-нибудь] takes its date away; [📅 Выбрать день] shows the 7-day picker, [← Назад] the reminder again."""
     if (stale := _not_open(item, occ, prefs, now)) is not None:
         return stale
-    parent_title = await _parent_title(session, item)
     if action == OCC_BACK:
-        return Outcome(views.reminder_message(item, occ, None, prefs, now, parent_title=parent_title))
+        return Outcome(await common.reminder_view(session, item, occ, prefs, now))
+    parent_title = await _parent_title(session, item)
     if action == OCC_PICK:
         days = items.picker_days(item, occ, prefs, now)
         return Outcome(views.day_picker(item, occ, days, prefs, now, parent_title=parent_title))
@@ -311,12 +337,16 @@ async def _stop_series(session: AsyncSession, item: Item, occ: Occurrence, prefs
     return Outcome(view, STOPPED, wake_scheduler=True)
 
 
-async def on_day(callback: CallbackQuery, callback_data: DayCb, ctx: AppContext) -> None:
+async def on_day(
+    callback: CallbackQuery, callback_data: DayCb, ctx: AppContext, journal_note: dict[str, Any] | None = None
+) -> None:
     """A day of the [📅 Выбрать день] picker: the item moves to that day at its own time of day (an item without one:
     ``task_default_time``), ``items.move_to_day``. A day whose moment has passed by now (an old picker) re-renders the
     picker with the days still ahead."""
     day = _digest_day(callback_data.d)
     if day is None:
+        if journal_note is not None:
+            journal_note[journal.NOOP] = True
         await common.answer(callback, common.STALE)
         return
 
@@ -326,19 +356,19 @@ async def on_day(callback: CallbackQuery, callback_data: DayCb, ctx: AppContext)
             raise items.NotFoundError(f"occurrence {callback_data.id} not found")
         item = await common.get_item(session, occ.item_id)
         if item.status == "deleted":
-            return Outcome(views.deleted_card(item), common.DELETED)
+            return Outcome(views.deleted_card(item), common.DELETED, noop=True)
         if (stale := _not_open(item, occ, prefs, now)) is not None:
             return stale
         days = items.picker_days(item, occ, prefs, now)
         if day < days[0]:
             view = views.day_picker(item, occ, days, prefs, now, parent_title=await _parent_title(session, item))
-            return Outcome(view, DAY_PASSED)
+            return Outcome(view, DAY_PASSED, noop=True)
         result = await items.move_to_day(session, occ.id, day, prefs, now)
         view = views.reminder_moved(result.item, result.occurrence, result.reminders, prefs, now)
         toast = f"📅 Перенёс на {fmt_date(day, today=now.astimezone(prefs.zone).date())}"
         return Outcome(view, toast, wake_scheduler=True)
 
-    await run(callback, ctx, op)
+    await run(callback, ctx, op, journal_note)
 
 
 # --- the stale question (docs/features/iteration-4.md §4) ---------------------------------------------------------
@@ -719,6 +749,25 @@ async def on_again(callback: CallbackQuery, callback_data: AgainCb, ctx: AppCont
     await run(callback, ctx, op)
     for message_id in voice:
         await sender.react(ctx, message_id, sender.REACT_SEEN)
+
+
+# --- [↩️ Нет, это новая запись] of a snooze read from "через 5 минут" ------------------------------------------------
+
+
+async def on_new_item(callback: CallbackQuery, callback_data: NewCb, ctx: AppContext) -> None:
+    """[↩️ Нет, это новая запись] under "⏰ Понял как «отложи напоминание»" (docs/analysis/usage-2026-11.md §3.6): the
+    snooze is undone and the message goes through the pipeline as a new one (``processor.not_a_snooze``); its card
+    comes as a reply to it. A second press: a toast only."""
+
+    async def op(session: AsyncSession, prefs: Prefs, now: datetime) -> Outcome:
+        outcome = await processor.not_a_snooze(session, callback_data.raw, callback_data.item, now)
+        if outcome == processor.NOT_SNOOZE_MISSING:
+            return Outcome(None, common.STALE)
+        if outcome == processor.NOT_SNOOZE_ALREADY:
+            return Outcome(None, NEW_ITEM_ALREADY)
+        return Outcome(views.new_item_again(), NEW_ITEM_QUEUED, wake_scheduler=True, wake_jobs=True)
+
+    await run(callback, ctx, op)
 
 
 def _without_buttons(callback: CallbackQuery) -> views.View | None:

@@ -79,14 +79,24 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from dumpbot import clock
 from dumpbot.ai.client import AIBadResponse, AIConfigError, AIUnavailable
-from dumpbot.ai.extract import ExtractInput, ExtractOutput, SplitInput, SplitOutput, answer_query, extract, split_steps
+from dumpbot.ai.extract import (
+    ExtractInput,
+    ExtractOutput,
+    SplitInput,
+    SplitOutput,
+    answer_query,
+    ask_option_time,
+    extract,
+    is_am_pm_question,
+    split_steps,
+)
 from dumpbot.ai.linkinfo import fetch_titles
 from dumpbot.ai.schemas import Ask, EditPatch, ExtractedItem, Extraction, QuerySpec, When
 from dumpbot.ai.stt import GarbageTranscript
 from dumpbot.bot import cards, sender, views
 from dumpbot.context import AppContext
 from dumpbot.db import meter
-from dumpbot.db.models import Item, Job, OnceKey, RawMessage
+from dumpbot.db.models import Item, Job, Occurrence, OnceKey, RawMessage, Reminder
 from dumpbot.domain import phrases, quiet, recurrence, timeresolve
 from dumpbot.domain.fmt import fmt_date
 from dumpbot.domain.kinds import ACTIONABLE, SourceKind
@@ -101,6 +111,7 @@ from dumpbot.services.ingest import (
     ASK_KEY,
     CANDIDATES_KEY,
     EDIT_KEY,
+    NEW_ITEM_KEY,
     UNHEARD_KEY,
     rejected_transcript,
 )
@@ -117,6 +128,7 @@ __all__ = [
     "handle_edit_time",
     "handle_message",
     "handle_split",
+    "not_a_snooze",
     "on_dead",
     "retry_unheard",
     "run_question",
@@ -129,6 +141,9 @@ DOWNLOAD_RETRY: Final = timedelta(minutes=5)
 CONFIG_RETRY: Final = timedelta(hours=1)
 NOTICE_WEEK: Final = timedelta(days=7)  # a fallback model nothing can stand in for: reminded this often
 SPLIT_NOW_MAX_AGE: Final = timedelta(hours=1)  # an older press time of a split job is replaced by the run time
+# A short "через 5 минут" on its own this soon after a reminder snoozes that reminder (docs/analysis/usage-2026-11.md).
+SNOOZE_BY_TEXT: Final = timedelta(minutes=15)
+ASKED_ITEM: Final = "item_id"  # the id of the asked item, kept with the question (``raw_json[ASK_KEY]``)
 BUDGET_WARN_RATIO: Final = 0.8
 MAX_IMAGES: Final = 4
 # Bigger pictures are not sent to the model: the upload counts against llm_timeout_s, and the models downscale anyway.
@@ -219,7 +234,85 @@ async def handle_message(ctx: AppContext, payload: dict[str, Any]) -> None:
     if saved:
         await _done(ctx, raws, None)
         return
+    if await _snooze_recent(ctx, raws[0], prefs):
+        return
     await _process(ctx, raws, prefs=prefs)
+
+
+async def _snooze_recent(ctx: AppContext, raw: RawMessage, prefs: Prefs) -> bool:
+    """ "Через 5 минут", "это через 10 минут", "3 минуты" on its own (not a reply), less than ``SNOOZE_BY_TEXT`` after a
+    reminder: that reminder's instance is snoozed (docs/analysis/usage-2026-11.md §3.6), answered like an edit with
+    [↩️ Нет, это новая запись] (``not_a_snooze``). False (the message goes through the pipeline) for anything else."""
+    if (
+        raw.content_type != "text"
+        or raw.media_group_id
+        or raw.reply_to_message_id is not None
+        or raw.reply_item_id is not None
+        or raw.forward_origin
+        or raw.force_query
+        or raw.urls
+        or raw.source == APP_SOURCE
+        or NEW_ITEM_KEY in (raw.raw_json or {})
+    ):
+        return False
+    minutes = phrases.snooze_minutes(raw.text)
+    if minutes is None:
+        return False
+    now = _msg_now(raw)
+    stmt = (
+        select(Occurrence.id, Occurrence.item_id)
+        .join(Reminder, Reminder.occurrence_id == Occurrence.id)
+        .join(Item, Item.id == Occurrence.item_id)
+        .where(
+            Reminder.status == "sent",
+            Reminder.sent_at > now - SNOOZE_BY_TEXT,
+            Reminder.sent_at <= now + timedelta(minutes=1),
+            Occurrence.status == "open",
+            Item.status == "open",
+        )
+        .order_by(Reminder.sent_at.desc(), Reminder.id.desc())
+        .limit(1)
+    )
+    async with ctx.autocommit() as session:
+        row = (await session.execute(stmt)).first()
+    if row is None:
+        return False
+    occ_id, item_id = row
+    log.info("message %s: a snooze of the reminder of item %s", raw.message_id, item_id)
+    when = When(text=_clip(" ".join((raw.text or "").split()), 80), in_min=minutes)
+    await _apply_edit(
+        ctx, prefs, [raw], item_id, EditPatch(when=when), now=now, image_text=None, occurrence_id=occ_id, as_snooze=True
+    )
+    return True
+
+
+NOT_SNOOZE_QUEUED: Final = "queued"
+NOT_SNOOZE_ALREADY: Final = "already"
+NOT_SNOOZE_MISSING: Final = "missing"
+
+
+async def not_a_snooze(session: AsyncSession, raw_id: int, item_id: int, now: datetime) -> str:
+    """[↩️ Нет, это новая запись] under a snooze read from "через 5 минут": the snooze is undone (``undo.undo_edit``;
+    a reminder changed since stays as it is) and the message goes through the pipeline again as a new one
+    (``NEW_ITEM_KEY``: never a snooze again). ``NOT_SNOOZE_QUEUED``; ``NOT_SNOOZE_ALREADY`` for a second press;
+    ``NOT_SNOOZE_MISSING`` without the message. Does not commit."""
+    raw = await session.get(RawMessage, raw_id)
+    if raw is None:
+        return NOT_SNOOZE_MISSING
+    if NEW_ITEM_KEY in (raw.raw_json or {}):
+        return NOT_SNOOZE_ALREADY
+    await undo.undo_edit(session, raw_id, item_id, now)  # locks the item's rows, then the raw
+    raw = await session.get(RawMessage, raw_id, with_for_update=True, populate_existing=True)
+    if raw is None:
+        return NOT_SNOOZE_MISSING
+    if NEW_ITEM_KEY in (raw.raw_json or {}):
+        return NOT_SNOOZE_ALREADY
+    raw.raw_json = {**(raw.raw_json or {}), NEW_ITEM_KEY: True}
+    raw.status = "new"
+    raw.processed_at = None
+    await enqueue(session, "message", {"raw_id": raw.id}, dedupe_key=f"msg-new:{raw.id}")
+    log.info("message %s: not a snooze, processing it as a new one", raw.message_id)
+    return NOT_SNOOZE_QUEUED
 
 
 async def handle_album(ctx: AppContext, payload: dict[str, Any]) -> None:
@@ -259,7 +352,54 @@ async def handle_clarify(ctx: AppContext, payload: dict[str, Any]) -> None:
     if not option:
         log.warning("clarify for raw %s: no usable option", raw.id)
         return
+    if len(raws) == 1 and await _clarify_time(ctx, raw, option):
+        return
     await _process(ctx, raws, clarification=option)
+
+
+async def _clarify_time(ctx: AppContext, raw: RawMessage, option: str) -> bool:
+    """An answer that only sets the time ("08:00" of "В 8 утра или вечера?") moves the asked item itself: no second
+    AI call, no deleted duplicate (docs/analysis/usage-2026-11.md §3.4). Its time phrase is resolved again with the
+    chosen time, from the message's time, as the model's new answer would be; the card comes as after a
+    clarification. Only for an AM/PM question (``is_am_pm_question``: "08:00" / "20:00"), not one whose options merely
+    parse as hours ("1 час" / "30 минут" of "За сколько напомнить?" would be 01:00). False (the message is read again,
+    as before) for any other answer, a question stored before the asked item was kept with it, the Mini App, a
+    repeating item, a time that is not a plain day / time, or an item no longer open."""
+    at = ask_option_time(option)
+    stored = (raw.raw_json or {}).get(ASK_KEY) or {}
+    asked = stored.get(ASKED_ITEM)
+    if at is None or not isinstance(asked, int) or isinstance(asked, bool) or _is_app([raw]):
+        return False
+    if not is_am_pm_question(list(stored.get("options") or [])):
+        return False
+    prefs = await _prefs(ctx)
+    now = _msg_now(raw)
+    async with ctx.sessionmaker() as session:
+        item = await items_svc.get_item(session, asked)
+        spec = (item.when_spec or {}) if item is not None else {}
+        if (
+            item is None
+            or item.raw_message_id != raw.id
+            or item.status != "open"
+            or item.rrule
+            or any(spec.get(k) for k in ("at", "in_min", "period"))
+        ):
+            return False
+        try:
+            when = When.model_validate({**spec, "time": f"{at:%H:%M}"})
+        except ValidationError:
+            return False
+        if not await try_once(session, _clarified_key(raw.id)):
+            return True  # this answer was applied by an earlier run of the job
+        result = await items_svc.apply_patch(session, item.id, EditPatch(when=when), prefs, now)
+        result.item.confidence = "high"  # the owner said so
+        view = await _patch_view(session, result, prefs)
+        await session.commit()
+    log.info("clarify for raw %s: only the time of item %s changed", raw.id, asked)
+    await _send_patch_card(ctx, prefs, view, result, reply_to=raw.message_id, raw_message_id=raw.id)
+    await _react(ctx, [raw], sender.REACT_SAVED)
+    ctx.scheduler_wakeup.set()
+    return True
 
 
 async def handle_edit(ctx: AppContext, payload: dict[str, Any]) -> None:
@@ -299,6 +439,14 @@ async def handle_edit(ctx: AppContext, payload: dict[str, Any]) -> None:
         if content.unheard:  # a voice reply that is not speech: no edit, "Не разобрал" with [🔁 Ещё раз]
             job = {"kind": "edit", "payload": {k: v for k, v in payload.items() if k in _EDIT_PAYLOAD}}
             await _unheard(ctx, [raw], prefs, job, item_id=item_id, occurrence_id=occurrence_id)
+            return
+        # "На вечер", "через 30 минут", "удали" and nothing more: read without the AI and applied at once, with
+        # [↩️ Отменить] (docs/analysis/usage-2026-11.md §3.2); anything else goes to the AI as before.
+        quick = _quick_patch(content)
+        if quick is not None:
+            await _apply_edit(
+                ctx, prefs, [raw], item_id, quick, now=now, image_text=None, once_key=key, occurrence_id=occurrence_id
+            )
             return
         # «Закрывай вообще», «хватит повторять» and nothing more (iteration 4, §2): no AI needed to stop the series
         # (a one-off: done) — nor any budget.
@@ -358,6 +506,19 @@ async def handle_edit(ctx: AppContext, payload: dict[str, Any]) -> None:
     await _react(ctx, [raw], sender.REACT_SAVED)
     ctx.scheduler_wakeup.set()
     await journal.record(ctx.autocommit, journal.edit_entry(item_id, move=result.moved))
+
+
+def _quick_patch(content: _Content) -> EditPatch | None:
+    """The edit of a reply that only moves, deletes or closes the item ("отложи на полчаса", "на вечер", "завтра
+    утром", "на 13:00", "удали", "сделано": ``phrases.quick_edit``), else None. Not for a "?" question, pictures or a
+    forward: those always go to the AI."""
+    if content.force_query or content.images or content.forward_origin:
+        return None
+    quick = phrases.quick_edit(content.text)
+    if quick is None:
+        return None
+    when = When.model_validate(quick.when) if quick.when is not None else None
+    return EditPatch(action=quick.action, when=when)  # type: ignore[arg-type]
 
 
 def _picked_patch(raw: RawMessage, item_id: int) -> EditPatch | None:
@@ -948,7 +1109,10 @@ async def _save(
             )
         )
         if ask is not None:
-            head.raw_json = {**(head.raw_json or {}), ASK_KEY: ask.model_dump(mode="json")}
+            asked = ask.model_dump(mode="json")
+            if 0 <= ask.item < len(created):  # a time-only answer moves this item (``_clarify_time``)
+                asked[ASKED_ITEM] = created[ask.item].item.id
+            head.raw_json = {**(head.raw_json or {}), ASK_KEY: asked}
         if not done_later:
             _finish(fresh, image_text)
             _app_update(fresh, note=note)
@@ -1263,11 +1427,15 @@ async def _apply_edit(
     now: datetime,
     image_text: str | None,
     once_key: str | None = None,
+    occurrence_id: int | None = None,
+    as_snooze: bool = False,
 ) -> None:
     """Apply an edit by description to the item it is about and answer with what changed and [↩️ Отменить]
     (``views.edit_applied``); what the edit changed is kept with the raw message for the undo (``services.undo``).
-    ``once_key`` (a picked candidate) is committed together with the edit. An item deleted meanwhile -> "🤷 Не нашёл
-    эту запись"."""
+    ``once_key`` (a picked candidate, a reply read without the AI) is committed together with the edit;
+    ``occurrence_id``: the instance a reply to a reminder is about. ``as_snooze``: a short "через 5 минут" taken as a
+    snooze of the reminder just sent — the button is [↩️ Нет, это новая запись] instead. An item deleted meanwhile ->
+    "🤷 Не нашёл эту запись"."""
     primary = raws[0]
     app = _is_app(raws)
     view: View | None = None
@@ -1277,7 +1445,7 @@ async def _apply_edit(
             return  # applied by an earlier run of the job
         item = await items_svc.get_item(session, item_id)
         if item is not None and item.status != "deleted":
-            applied = await undo.apply(session, item_id, patch, prefs, now)
+            applied = await undo.apply(session, item_id, patch, prefs, now, occurrence_id=occurrence_id)
             if patch.rrule and (lost := lost_times_warning(_said(raws), applied.result.item)) is not None:
                 applied.result.warnings.append(lost)
         fresh = await _reload(session, raws)
@@ -1304,6 +1472,8 @@ async def _apply_edit(
                 steps_closed=applied.steps_closed,
                 warnings=result.warnings,
             )
+            if as_snooze:
+                view = views.snoozed_by_text(view, primary.id, item_id, undo=snapshot is not None)
             view = views.with_heard(view, _heard(raws))
         await session.commit()
         events = items_svc.take_parent_events(session)

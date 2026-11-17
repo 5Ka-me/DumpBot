@@ -288,6 +288,7 @@ def settings(tmp_path: Path) -> Settings:
         owner_id=OWNER,
         heartbeat_file=str(tmp_path / "hb" / "heartbeat"),
         scheduler_interval_s=30,
+        downtime_notice_after_min=0,  # time jumps freely here: a gap alone gets a notice only where a test asks
     )
 
 

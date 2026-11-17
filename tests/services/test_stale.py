@@ -100,6 +100,117 @@ async def test_two_moves_make_an_item_stale(session, make, now, journal) -> None
     assert [(s.item_id, s.digests, s.moves) for s in found] == [(card.item.id, 0, 2)]
 
 
+async def _snoozes(journal, created, at: datetime, count: int, action: str = "o:s60", **data: Any) -> None:
+    for n in range(count):
+        await journal(
+            events.BUTTON,
+            created.item.id,
+            at + n * timedelta(minutes=30),
+            occurrence_id=created.occurrence.id,
+            action=action,
+            **data,
+        )
+
+
+async def test_every_three_short_snoozes_of_a_day_are_one_move(session, make, now, journal) -> None:
+    """The snooze loop (2026-11): 6 presses of [⏰ 1 час] / [⏰ 30 мин] on one day are two moves; 5 are one."""
+    [looped], [fewer] = (
+        await make({"kind": "task", "title": "Прочитать про чеки", "when": {"day": "+1"}}, now=now),
+        await make({"kind": "task", "title": "Позвонить", "when": {"day": "+1"}}, now=now),
+    )
+    await _snoozes(journal, looped, now, 3, "o:s60")
+    await _snoozes(journal, looped, now + timedelta(hours=2), 3, "o:s30")
+    await _snoozes(journal, fewer, now, 5)
+
+    found = await stale.candidates(session)
+
+    assert [(s.item_id, s.moves) for s in found] == [(looped.item.id, 2)]
+
+
+async def test_snoozes_count_per_day_and_add_to_moves(session, make, now, journal) -> None:
+    [spread], [mixed] = (
+        await make({"kind": "task", "title": "Прочитать про чеки", "when": {"day": "+1"}}, now=now),
+        await make({"kind": "task", "title": "Позвонить", "when": {"day": "+1"}}, now=now),
+    )
+    for day in range(3):  # two a day for three days: never three in a day
+        await _snoozes(journal, spread, now + timedelta(days=day), 2)
+    await _snoozes(journal, mixed, now, 3)  # one move by snoozes ...
+    await journal(events.BUTTON, mixed.item.id, now + timedelta(hours=3), action="o:tmr", move=True)  # ... + one
+    await _snoozes(journal, mixed, now + timedelta(hours=4), 3, error="TelegramBadRequest")  # failed presses: none
+
+    found = await stale.candidates(session)
+
+    assert [(s.item_id, s.moves) for s in found] == [(mixed.item.id, 2)]
+
+
+async def test_snoozes_before_the_last_question_do_not_count(session, make, now, journal) -> None:
+    [created] = await make({"kind": "task", "title": "Прочитать про чеки", "when": {"day": "+1"}}, now=now)
+    await _snoozes(journal, created, now, 6)
+    await journal(events.STALE_ASK, created.item.id, now + timedelta(hours=4), digests=0, moves=2)
+    await journal(events.BUTTON, created.item.id, now + timedelta(hours=5), action="st:keep")
+    assert await stale.candidates(session) == []
+    await _snoozes(journal, created, now + timedelta(hours=6), 3)
+    assert [s.moves for s in await stale.candidates(session)] == []  # one move only
+    await _snoozes(journal, created, now + timedelta(hours=8), 3)
+    assert [s.moves for s in await stale.candidates(session)] == [2]
+
+
+async def test_snooze_count_of_an_occurrence(session, make, now, journal) -> None:
+    [created], [other] = (
+        await make({"kind": "task", "title": "Прочитать про чеки", "when": {"day": "+1"}}, now=now),
+        await make({"kind": "task", "title": "Позвонить", "when": {"day": "+1"}}, now=now),
+    )
+    for action in ("o:s15", "o:s30", "o:s60", "o:s180", "o:eve", "o:tmr", "o:mrn"):
+        await _snoozes(journal, created, now, 1, action)
+    await _snoozes(journal, created, now, 1, "o:done")  # not a snooze
+    await _snoozes(journal, created, now, 1, error="TelegramBadRequest")  # failed
+    await _snoozes(journal, other, now, 2)
+
+    assert await stale.snooze_count(session, created.item.id, created.occurrence.id) == 7
+    assert await stale.snooze_count(session, other.item.id, other.occurrence.id) == 2
+    assert await stale.snooze_count(session, other.item.id, created.occurrence.id) == 0
+
+
+async def test_snooze_count_starts_afresh_after_another_reschedule(session, make, now, journal) -> None:
+    """3 snoozes, then a day of the picker: the reminder on that day is no loop. Opening the picker is no reschedule,
+    nor is a day that had passed (noop); a text edit, a Mini App change and [↩️ Не сделано] are."""
+    [created] = await make({"kind": "task", "title": "Прочитать про чеки", "when": {"day": "+1"}}, now=now)
+    item_id, occ_id = created.item.id, created.occurrence.id
+
+    async def count() -> int:
+        return await stale.snooze_count(session, item_id, occ_id)
+
+    await _snoozes(journal, created, now, 3)
+    await journal(events.BUTTON, item_id, now + timedelta(hours=2), occurrence_id=occ_id, action="o:pick")
+    await journal(events.BUTTON, item_id, now + timedelta(hours=2), occurrence_id=occ_id, action="dy", noop=True)
+    assert await count() == 3
+    await journal(events.BUTTON, item_id, now + timedelta(hours=3), occurrence_id=occ_id, action="dy", move=True)
+    assert await count() == 0
+    await _snoozes(journal, created, now + timedelta(hours=4), 1)
+    assert await count() == 1
+
+    await journal(events.EDIT, item_id, now + timedelta(hours=5), move=False)  # "перенеси на 18:00"
+    assert await count() == 0
+    await _snoozes(journal, created, now + timedelta(hours=6), 2)
+    await journal(events.MINIAPP, item_id, now + timedelta(hours=7), route="GET /api/items/{id}", status=200)
+    assert await count() == 2  # a read is no reschedule
+    await journal(events.MINIAPP, item_id, now + timedelta(hours=8), route="PATCH /api/items/{id}", status=200)
+    assert await count() == 0
+    await _snoozes(journal, created, now + timedelta(hours=9), 2)
+    await journal(events.BUTTON, item_id, now + timedelta(hours=10), occurrence_id=occ_id, action="o:undone")
+    assert await count() == 0
+
+
+async def test_presses_that_changed_nothing_are_no_snoozes(session, make, now, journal) -> None:
+    """An old 🌙 pressed after the evening, a reminder no longer open: ``"noop": true``, counted nowhere."""
+    [created] = await make({"kind": "task", "title": "Прочитать про чеки", "when": {"day": "+1"}}, now=now)
+    await _snoozes(journal, created, now, 2, "o:eve", noop=True)
+    await _snoozes(journal, created, now + timedelta(hours=1), 1)
+    assert await stale.snooze_count(session, created.item.id, created.occurrence.id) == 1
+    await _snoozes(journal, created, now + timedelta(hours=2), 3, "o:s30", noop=True)
+    assert await stale.candidates(session) == []  # no move by snoozes either
+
+
 async def test_a_question_is_asked_once_and_keep_starts_afresh(session, make, now, journal) -> None:
     [created] = await make({"kind": "task", "title": "Сделать карту"}, now=now)
     item_id = created.item.id

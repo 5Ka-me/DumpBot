@@ -97,3 +97,10 @@ def test_button_entry_of_an_old_button_without_callback_data() -> None:
 
 def test_button_entry_without_a_message() -> None:
     assert button_entry(_callback("o:done:1", message_id=None), OccCb(a="done", id=1), chat_id=OWNER).message is None
+
+
+def test_button_entry_of_a_press_that_changed_nothing_is_no_move() -> None:
+    cb = OccCb(a="tmr", id=5)
+    assert button_entry(_callback(cb.pack()), cb, chat_id=OWNER).data["move"] is True
+    entry = button_entry(_callback(cb.pack()), cb, chat_id=OWNER, noop=True)
+    assert entry.data == {"action": "o:tmr", "cb": cb.pack(), "noop": True}

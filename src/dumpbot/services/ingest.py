@@ -38,6 +38,7 @@ __all__ = [
     "ASK_KEY",
     "CANDIDATES_KEY",
     "EDIT_KEY",
+    "NEW_ITEM_KEY",
     "UNDO_KEY",
     "UNHEARD_KEY",
     "enqueue_processing",
@@ -69,6 +70,9 @@ APP_KEY: Final = "_app"  # a message from the Mini App: what the owner was told 
 # text} …]} on that part (the rejected transcript stays in ``transcript``), and on the voice note answered "Не разобрал"
 # also "job": {"kind", "payload"} — the job [🔁 Ещё раз] queues again (``rejected_transcript``).
 UNHEARD_KEY: Final = "_unheard"
+# A short "через 5 минут" taken as a snooze of the reminder just sent, then [↩️ Нет, это новая запись] pressed: the
+# message is processed again as a new one, never as a snooze (docs/analysis/usage-2026-11.md §3.6).
+NEW_ITEM_KEY: Final = "_new_item"
 APP_SOURCE: Final = "app"  # RawMessage.source of "закинуть в свалку" from the Mini App ("telegram" otherwise)
 _TEXT_URL_RE: Final = re.compile(r"(?i)\b(?:https?://|www\.)[^\s<>\"'«»]+")
 _URL_TAIL: Final = ".,;:!?)]}…"

@@ -216,7 +216,7 @@ async def test_a_voice_reply_that_is_not_speech_changes_nothing(
     [job] = await jobs_all()
     assert (job.kind, job.payload) == ("edit", {"raw_id": raw.id, "item_id": item_id})
 
-    stt.results = ["Перенеси на пятницу"]
+    stt.results = ["Назови его отчёт за квартал"]
     fake_ai.push({"intent": "edit", "edit": {"title": "Отчёт за квартал"}})
     await processor.handle_edit(ctx, job.payload)
     assert (await get(Item, item_id)).title == "Отчёт за квартал"

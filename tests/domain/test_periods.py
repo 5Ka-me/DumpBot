@@ -573,3 +573,47 @@ def test_someday_plan_is_empty():
 @pytest.mark.parametrize("precision", ["period", "soon"])
 def test_spans_take_no_leads(precision: str):
     assert effective_leads(precision, [0, 30, 1440]) == []
+
+
+# --- a concrete day beats a span (timeresolve.pin_day) ------------------------------------------------------------
+
+NOV17 = L(2026, 11, 17, 13, 20)  # the owner's live example: "17 декабря напомнить …" came back as d17 + 2026-12
+
+
+def test_day_of_month_with_its_month_is_that_date_not_the_month() -> None:
+    res = resolve({"text": "17 декабря", "day": "d17", "period": "2026-12"}, NOV17)
+    assert res.due_at is not None
+    assert res.due_at.astimezone(TZ).date() == D(2026, 12, 17)
+    assert res.period_kind is None
+    assert res.period_start is None
+
+
+def test_pinned_day_keeps_the_time() -> None:
+    res = resolve({"text": "17 декабря в 15:00", "day": "d17", "time": "15:00", "period": "2026-12"}, NOV17)
+    assert res.due_at == L(2026, 12, 17, 15, 0).astimezone(UTC)
+    assert res.precision == "exact"
+
+
+def test_last_day_and_weekday_inside_a_span() -> None:
+    last = resolve_when(When(text="в последний день декабря", day="d-1", period="2026-12"), NOV17, PREFS)[0]
+    assert last is not None and last.astimezone(TZ).date() == D(2026, 12, 31)
+    fri = resolve_when(When(text="в пятницу на следующей неделе", day="FR", period="next_week"), NOV17, PREFS)[0]
+    assert fri is not None and fri.astimezone(TZ).date() == D(2026, 11, 27)
+
+
+def test_explicit_date_drops_the_span() -> None:
+    due = resolve_when(When(text="17 декабря", day="12-17", period="2026-12"), NOV17, PREFS)[0]
+    assert due is not None and due.astimezone(TZ).date() == D(2026, 12, 17)
+    assert when_period(When(text="17 декабря", day="12-17", period="2026-12"), NOV17, PREFS) == (None, None, None)
+
+
+def test_weekend_someday_and_soon_stay_spans() -> None:
+    kind, start, _ = when_period(When(text="в выходные в декабре", day="weekend", period="2026-12"), NOV17, PREFS)
+    assert (kind, start) == ("month", D(2026, 12, 1))
+    assert resolve_when(When(text="когда-нибудь", day="+1", period="someday"), NOV17, PREFS)[1] == "someday"
+
+
+def test_a_day_the_span_does_not_have_falls_back_to_the_day_alone() -> None:
+    # d31 in November: no such date in the span -> the span is dropped and d31 resolves as usual
+    kind = when_period(When(text="31-го", day="d31", period="2026-11"), NOV17, PREFS)[0]
+    assert kind is None

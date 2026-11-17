@@ -153,7 +153,12 @@ async def test_a_week_item_picked_to_a_day(e2e: Any) -> None:
     [occ] = [o for o in await e2e.occurrences(item.id) if o.status == "open"]
     assert (wall(occ.due_at), occ.precision) == ("2026-10-12 19:00", "exact")
     [again] = await reminders_at(e2e, local(2026, 10, 12, 19, 0))
-    assert [text for text, _ in again.buttons] == ["✅ Готово", "⏰ 1 час", "⏰ 3 часа", "📅 Завтра"]  # a plain day now
+    assert [text for text, _ in again.buttons] == [
+        "✅ Готово",
+        "⏰ 30 мин",
+        "⏰ 1 час",
+        "☀️ Утром",
+    ]  # a plain day, 19:00
 
 
 async def test_a_week_item_to_the_next_week(e2e: Any) -> None:

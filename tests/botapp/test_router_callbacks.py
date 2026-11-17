@@ -105,13 +105,18 @@ async def test_undone_on_a_reminder_shows_the_reminder_again(feed, updates, seed
 
     [edit] = tg.edits
     assert edit.text.startswith("🔔 <b>Купить наушники</b>")
-    # a one-off at a time (iteration 4, §3): [⏰ 1 час] [⏰ 3 часа] [📅 Завтра]
-    assert ("⏰ 3 часа", OccCb(a="s180", id=created.occurrence.id).pack()) in get_buttons(edit.reply_markup)
+    # a one-off at a time (2026-11): [⏰ 30 мин] [⏰ 1 час] [📅 Завтра]
+    assert ("⏰ 30 мин", OccCb(a="s30", id=created.occurrence.id).pack()) in get_buttons(edit.reply_markup)
 
 
 @pytest.mark.parametrize(
     ("action", "delta"),
-    [("s15", timedelta(minutes=15)), ("s60", timedelta(hours=1)), ("s180", timedelta(hours=3))],
+    [
+        ("s15", timedelta(minutes=15)),
+        ("s30", timedelta(minutes=30)),
+        ("s60", timedelta(hours=1)),
+        ("s180", timedelta(hours=3)),  # an old reminder's [⏰ 3 часа]
+    ],
 )
 async def test_snooze_minutes_moves_the_time(feed, updates, seed, tg, frozen, ctx, action, delta) -> None:
     created = await seed.item(when=When(text="сегодня в 10:30", time="10:30"))  # due (and reminded) at 10:30
@@ -161,7 +166,61 @@ async def test_evening_pressed_after_the_evening_offers_the_other_buttons(
     assert tg.toasts == ["🌙 Вечер уже наступил — выбери другое время"]
     [edit] = tg.edits
     assert edit.text.startswith("🔔 <b>Купить наушники</b>")
-    assert [label for label, _ in get_buttons(edit.reply_markup)] == ["✅ Готово", "⏰ 1 час", "⏰ 3 часа", "📅 Завтра"]
+    # 19:30: [☀️ Утром] instead of [📅 Завтра]
+    assert [label for label, _ in get_buttons(edit.reply_markup)] == ["✅ Готово", "⏰ 30 мин", "⏰ 1 час", "☀️ Утром"]
+
+
+async def test_snooze_to_the_morning(feed, updates, seed, tg, frozen, ctx) -> None:
+    """[☀️ Утром] of an evening reminder: the item is due tomorrow at the morning slot (09:00)."""
+    created = await seed.item(when=When(text="сегодня в 19", time="19:00"))
+    frozen.advance(hours=9, minutes=5)  # Tue 19:05 (the clock starts at 10:00)
+    morning = created.occurrence.due_at + timedelta(hours=14)  # Wed 09:00
+
+    await feed(updates.callback(OccCb(a="mrn", id=created.occurrence.id)))
+
+    occ = await _occ(seed, created.occurrence.id)
+    assert (occ.due_at, occ.status) == (morning, "open")
+    [reminder] = await _pending(seed, occ.id)
+    assert reminder.fire_at == morning
+    assert tg.toasts == ["☀️ Напомню завтра 09:00"]
+    assert tg.edits[0].text == "🔔 <b>Купить наушники</b>\n💤 отложено · напомню завтра в 09:00"
+    assert ctx.scheduler_wakeup.is_set()
+
+
+async def test_morning_after_midnight_is_this_morning(feed, updates, seed, tg, frozen) -> None:
+    created = await seed.item(when=When(text="сегодня в 19", time="19:00"))
+    frozen.advance(hours=15)  # Wed 01:00: "завтра" is still the day that has just started (night_cutoff)
+
+    await feed(updates.callback(OccCb(a="mrn", id=created.occurrence.id)))
+
+    assert (await _occ(seed, created.occurrence.id)).due_at == frozen.now + timedelta(hours=8)  # Wed 09:00
+
+
+async def test_the_third_snooze_brings_the_way_out(feed, updates, seed, tg, frozen, get_buttons) -> None:
+    """The snooze loop (2026-11): the reminder of an occurrence snoozed 3 times says so and offers [📅 Выбрать день]
+    [💤 Когда-нибудь] (seen here through [← Назад] of the day picker, which re-renders it)."""
+    created = await seed.item(when=When(text="сегодня в 10:30", time="10:30"))
+    occ_id = created.occurrence.id
+    await seed.bot_message(904, purpose="reminder", item_id=created.item.id, occurrence_id=occ_id)
+    frozen.advance(minutes=31)
+    for _ in range(2):
+        await feed(updates.callback(OccCb(a="s60", id=occ_id), message_id=904))
+    await feed(updates.callback(OccCb(a="rem", id=occ_id), message_id=904))
+    assert "Откладываешь" not in tg.edits[-1].text
+
+    await feed(updates.callback(OccCb(a="s30", id=occ_id), message_id=904))
+    await feed(updates.callback(OccCb(a="rem", id=occ_id), message_id=904))
+
+    edit = tg.edits[-1]
+    assert "🔁 Откладываешь 3-й раз" in edit.text
+    assert get_buttons(edit.reply_markup) == [
+        ("✅ Готово", f"o:done:{occ_id}"),
+        ("⏰ 1 час", f"o:s60:{occ_id}"),
+        ("📅 Выбрать день", f"o:pick:{occ_id}"),
+        ("💤 Когда-нибудь", f"o:smd:{occ_id}"),
+    ]
+    await feed(updates.callback(OccCb(a="smd", id=occ_id), message_id=904))
+    assert (await _item(seed, created.item.id)).someday is True
 
 
 async def test_snooze_to_tomorrow(feed, updates, seed, tg, frozen) -> None:

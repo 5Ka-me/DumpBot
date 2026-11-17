@@ -122,8 +122,8 @@ async def test_voice_note_to_reminder_to_done(e2e: Any) -> None:
     await e2e.tick(local(2026, 10, 6, 13, 0))
     [reminder_msg] = e2e.tg.sent[sent_before:]
     assert reminder_msg.text == "🔔 <b>Купить наушники</b>"  # no "через 5 мин"
-    # a one-off at a time (iteration 4, §3): [⏰ 1 час] [⏰ 3 часа] [📅 Завтра]
-    assert [text for text, _ in reminder_msg.buttons] == ["✅ Готово", "⏰ 1 час", "⏰ 3 часа", "📅 Завтра"]
+    # a one-off at a time (iteration 4, §3): [⏰ 30 мин] [⏰ 1 час] [📅 Завтра]
+    assert [text for text, _ in reminder_msg.buttons] == ["✅ Готово", "⏰ 30 мин", "⏰ 1 час", "📅 Завтра"]
     assert reminder_msg.reply_to is None
     [reminder] = await e2e.reminders(item.id)
     assert (reminder.status, reminder.tg_message_id) == ("sent", reminder_msg.message_id)
@@ -211,10 +211,10 @@ async def test_query_then_reply_edit_replans_the_reminder(e2e: Any) -> None:
     # (d) a reply to the card moves the item
     e2e.clock.set(local(2026, 10, 6, 10, 20))
     e2e.ai.script(
-        "перенеси на 15:00",
+        "перенеси на 15:00, раньше не успею",
         {"intent": "edit", "edit": {"action": "update", "when": {"text": "на 15:00", "time": "15:00"}}},
     )
-    reply = e2e.tg.push_message("перенеси на 15:00", reply_to=card)
+    reply = e2e.tg.push_message("перенеси на 15:00, раньше не успею", reply_to=card)
     new_card = await e2e.card_for(reply)
     await e2e.reaction(reply, "👌")
     replying = e2e.ai.extraction_requests()[-1].line("REPLYING TO ITEM ")
@@ -444,7 +444,7 @@ async def test_snooze_from_the_reminder(e2e: Any) -> None:
     await e2e.tick(local(2026, 10, 6, 14, 2))
     [again] = e2e.tg.sent[sent_before:]
     assert again.text.startswith("🔔 <b>Купить наушники</b>")
-    assert [text for text, _ in again.buttons] == ["✅ Готово", "⏰ 1 час", "⏰ 3 часа", "📅 Завтра"]
+    assert [text for text, _ in again.buttons] == ["✅ Готово", "⏰ 30 мин", "⏰ 1 час", "📅 Завтра"]
     assert [(r.status, wall(r.fire_at)) for r in await e2e.reminders(item.id)] == [
         ("sent", "2026-10-06 13:00"),
         ("sent", "2026-10-06 14:02"),

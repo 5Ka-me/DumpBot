@@ -12,6 +12,7 @@ from dumpbot.ai.schemas import When
 from dumpbot.bot.cbdata import ItemCb
 from dumpbot.bot.sender import REACT_SEEN
 from dumpbot.db.models import AiUsage, BotMessage, Occurrence
+from dumpbot.services import health
 
 
 async def _purposes(seed) -> list[str]:
@@ -190,6 +191,21 @@ async def test_usage_shows_this_months_spend(feed, updates, seed, tg, frozen) ->
     text = tg.texts[0]
     assert "Расходы на ИИ" in text
     assert "$0.25" in text and "$5.00" in text
+    assert "Работа бота" not in text  # nothing stored yet
+
+
+async def test_usage_shows_the_health_of_the_bot(feed, updates, seed, tg, frozen) -> None:
+    recorder = health.Recorder(seed.sessionmaker, now=lambda: frozen.now)
+    assert await recorder.exited(health.EXIT_STALL)
+    assert await recorder.started()
+    assert await recorder.keepalive("ClientConnectorError")
+
+    await feed(updates.message("/usage"))
+
+    text = tg.texts[0]
+    assert "🩺 <b>Работа бота</b>\nЗапущен: сегодня 10:00" in text
+    assert "Прошлая остановка: сегодня 10:00 — завис фоновый цикл — бот перезапустился" in text
+    assert "Keep-alive: ⚠️ сбой сегодня 10:00 (ClientConnectorError)" in text
 
 
 async def test_cancel_without_dialog(feed, updates, tg) -> None:

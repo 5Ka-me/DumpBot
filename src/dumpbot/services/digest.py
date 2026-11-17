@@ -10,19 +10,24 @@ digest on the first day of its span (the day it was saved, when that came later)
 on the day the stale question asks about it (``in_morning``, §4) — no longer every day while the span runs (/today
 still lists them all). The weekly review (§6, ``weekly_data``): the spans of this and next week / month, a few
 "когда-нибудь" items, the week's reminders nobody reacted to, open tasks without a date.
+
+A digest that only repeats reminders goes out silently (``tone``, docs/features/iteration-4.md §5): a morning one
+whose every line has a reminder of its own that day and nothing else (no overdue, no span, no folded yesterday), an
+evening one whose not-done lines all got their reminder that day, the later ones still have theirs, and no overdue.
 """
 
 from __future__ import annotations
 
 from collections.abc import Collection
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Final, Literal, cast
 
 from dateutil.relativedelta import relativedelta
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from dumpbot.db.models import Occurrence, OnceKey
+from dumpbot.db.models import Occurrence, OnceKey, Reminder
 from dumpbot.domain import timeresolve
 from dumpbot.domain.prefs import Prefs
 from dumpbot.dto import Agenda, DigestData, Row, WeeklyData
@@ -30,6 +35,7 @@ from dumpbot.services import items, query, stale
 
 __all__ = [
     "DigestData",
+    "Tone",
     "WeeklyData",
     "build_digest",
     "build_weekly",
@@ -41,6 +47,7 @@ __all__ = [
     "in_morning",
     "missed_evening",
     "move_not_done",
+    "tone",
     "weekly_data",
 ]
 
@@ -49,6 +56,22 @@ WEEKLY_SOMEDAY: Final = 5  # "когда-нибудь" items in a review
 WEEKLY_UNANSWERED: Final = 10
 WEEKLY_UNDATED: Final = 15
 WEEKLY_PERIOD: Final = 20
+
+# ``Tone.reason``: why a digest rings (or, ``REPEATS``, why it does not).
+REPEATS: Final = "repeats"  # every line has (had) its own reminder that day: silent
+LOUD_OVERDUE: Final = "overdue"
+LOUD_PERIOD: Final = "period"
+LOUD_YESTERDAY: Final = "yesterday"  # the folded evening digest of the day before
+LOUD_UNREMINDED: Final = "unreminded"  # a line without a reminder of its own that day
+_LIVE: Final = ("pending", "sending")
+
+
+@dataclass(frozen=True)
+class Tone:
+    """How a digest goes out: ``silent`` (``disable_notification``) and why (``REPEATS`` / ``LOUD_*``)."""
+
+    silent: bool
+    reason: str
 
 
 async def build_digest(
@@ -90,6 +113,56 @@ async def digest_data(
         shown = [r for r in agenda.period_items if in_morning(r, agenda.day, prefs, asked)]
         agenda = replace(agenda, period_items=shown)
     return DigestData(kind=cast(DigestKind, kind), agenda=agenda, recurring_today=recurring_today, yesterday=yesterday)
+
+
+async def tone(session: AsyncSession, data: DigestData, prefs: Prefs, now: datetime) -> Tone:
+    """Silent when the digest only repeats reminders. Morning: every open line of the day has a reminder of its own
+    that day (still to come or sent), and there is no overdue line, no span, no folded yesterday. Evening: every
+    not-done line already due got its reminder that day (sent), every line still ahead tonight has one, no overdue
+    (the done lines are a summary, nothing to act on). Otherwise it rings, with the first reason found."""
+    agenda = data.agenda
+    if agenda.overdue:
+        return Tone(False, LOUD_OVERDUE)
+    if data.kind == "morning":
+        if data.yesterday is not None and has_summary(data.yesterday):
+            return Tone(False, LOUD_YESTERDAY)
+        if agenda.period_items:
+            return Tone(False, LOUD_PERIOD)
+        due, ahead = [], list(agenda.open)
+    else:
+        due = [r for r in agenda.open if r.due_at is None or r.due_at <= now]
+        ahead = [r for r in agenda.open if r.due_at is not None and r.due_at > now]
+    if any(r.occurrence_id is None for r in (*due, *ahead)):
+        return Tone(False, LOUD_UNREMINDED)
+    live, sent = await _reminded(
+        session, [r.occurrence_id for r in (*due, *ahead) if r.occurrence_id], agenda.day, prefs
+    )
+    if any(r.occurrence_id not in sent for r in due) or any(r.occurrence_id not in live | sent for r in ahead):
+        return Tone(False, LOUD_UNREMINDED)
+    return Tone(True, REPEATS)
+
+
+async def _reminded(
+    session: AsyncSession, occurrence_ids: list[int], day: date, prefs: Prefs
+) -> tuple[set[int], set[int]]:
+    """Of ``occurrence_ids``: those with a reminder still to come on the local ``day`` (pending / sending, fire time
+    that day) and those with one sent that day."""
+    if not occurrence_ids:
+        return set(), set()
+    start = timeresolve.localize(day, time(0), prefs.zone).astimezone(UTC)
+    end = timeresolve.localize(day + timedelta(days=1), time(0), prefs.zone).astimezone(UTC)
+    stmt = select(Reminder.occurrence_id, Reminder.status).where(
+        Reminder.occurrence_id.in_(occurrence_ids),
+        or_(
+            and_(Reminder.status.in_(_LIVE), Reminder.fire_at >= start, Reminder.fire_at < end),
+            and_(Reminder.status == "sent", Reminder.sent_at >= start, Reminder.sent_at < end),
+        ),
+    )
+    live: set[int] = set()
+    sent: set[int] = set()
+    for occ_id, status in (await session.execute(stmt)).all():
+        (sent if status == "sent" else live).add(occ_id)
+    return live, sent
 
 
 def in_morning(row: Row, day: date, prefs: Prefs, asked: Collection[int] = ()) -> bool:

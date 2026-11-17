@@ -27,11 +27,12 @@ Rules:
 - iteration 4 (docs/features/iteration-4.md §1): a voice note whose transcript was not speech (twice) gets no items
   but "🎤 Не разобрал голосовое — повтори или напиши текстом" with [🔁 Ещё раз] (``unheard``; after the press:
   ``unheard_again``); the voice settings mark the local mode «(недоступен)» while the local Whisper is paused;
-- iteration 4, §2-3: a reminder's buttons follow the item's type (``reminder_kind``): a one-off at a time [⏰ 1 час]
-  [⏰ 3 часа] [📅 Завтра] (🌙 «Вечером» is gone from new reminders), a span / "на днях" / a deadline [➡️ След.
-  неделя] (a month: «След. месяц») [📅 Выбрать день] [💤 Когда-нибудь], a series [⏰ 1 час] [⏹ Хватит повторять];
-  ✅ on a series' reminder adds [⏹ Больше не повторять]. A series with several times a day reads "🔁 каждый день в
-  09:00 и 18:00" (``describe_rrule_ru``);
+- iteration 4, §2-3: a reminder's buttons follow the item's type (``reminder_kind``): a one-off at a time [⏰ 30 мин]
+  [⏰ 1 час] [📅 Завтра] (from 18:00 [☀️ Утром]; snoozed 3+ times: "🔁 Откладываешь N-й раз" with [⏰ 1 час]
+  [📅 Выбрать день] [💤 Когда-нибудь]; 🌙 «Вечером» and ⏰ 3 часа are gone from new reminders), a span / "на
+  днях" / a deadline [➡️ След. неделя] (a month: «След. месяц») [📅 Выбрать день] [💤 Когда-нибудь], a series
+  [⏰ 1 час] [⏹ Хватит повторять]; ✅ on a series' reminder adds [⏹ Больше не повторять]. A series with several times
+  a day reads "🔁 каждый день в 09:00 и 18:00" (``describe_rrule_ru``);
 - iteration 4, §4: "🕸 «Сделать карту» висит 15 дней. Что делаем?" [✅ Сделано] [💤 Когда-нибудь] [🗑 Удалить]
   [Оставить] (``stale_question``; after a press ``stale_done`` / ``stale_someday`` / ``deleted_card`` /
   ``stale_kept``); the morning digest names a span's item on its first and last working day only (the data decide,
@@ -44,10 +45,10 @@ Re-rendering in place (for the callbacks router):
   pending reminders (a done occurrence shows "✅ сделано" and [↩️ Не сделано]);
 - reminder message after ``OccCb done`` -> ``reminder_done`` (alias ``done_text``; a series: with [⏹ Больше не
   повторять]); after ``undone`` / ``rem`` -> ``reminder_message(item, occ, None, ...)``; after
-  ``s15``/``s60``/``s180``/``tmr``/``eve`` -> ``reminder_snoozed`` with the new reminder returned by ``items.snooze``
-  (no buttons: the snoozed reminder brings its own); after ``nw`` / ``nm`` / ``DayCb`` -> ``reminder_moved``; after
-  ``smd`` -> ``reminder_someday``; ``pick`` -> ``day_picker``; ``stop`` -> ``reminder_done`` of the closed instance
-  (or ``reminder_stopped``);
+  ``s15``/``s30``/``s60``/``s180``/``tmr``/``eve``/``mrn`` -> ``reminder_snoozed`` with the new reminder returned
+  by ``items.snooze`` (no buttons: the snoozed reminder brings its own); after ``nw`` / ``nm`` / ``DayCb`` ->
+  ``reminder_moved``; after ``smd`` -> ``reminder_someday``; ``pick`` -> ``day_picker``; ``stop`` -> ``reminder_done``
+  of the closed instance (or ``reminder_stopped``);
 - after ``ItemCb del`` -> ``deleted_card``; after ``undel`` -> ``item_card``;
 - the reply to an edit by description after ``UndoCb`` -> ``item_card`` of the item as it is again;
 - a list after ``ListCb`` -> ``today_list`` / ``tasks_list`` / ``morning_digest`` / ``evening_digest`` /
@@ -107,6 +108,8 @@ from dumpbot.bot.cbdata import (
 )
 from dumpbot.bot.keyboards import (
     BACK,
+    EVENING_FROM,
+    SNOOZE_LOOP,
     ReminderKind,
     back_to_card_row,
     button,
@@ -117,6 +120,7 @@ from dumpbot.bot.keyboards import (
     item_card_keyboard,
     list_buttons,
     markup,
+    new_item_keyboard,
     reminder_keyboard,
     stale_keyboard,
     undo_keyboard,
@@ -131,6 +135,7 @@ if TYPE_CHECKING:
     from dumpbot.ai.schemas import Ask, EditPatch
     from dumpbot.db.models import Item, Occurrence, Reminder
     from dumpbot.dto import Agenda, CardExtras, DigestData, RelatedRef, Row, Step, UsageSummary, WeeklyData
+    from dumpbot.services.health import Health
 
 View = tuple[str, InlineKeyboardMarkup | None]
 MenuView = tuple[str, InlineKeyboardMarkup]
@@ -696,12 +701,27 @@ def heard_item(heard: str, item: Item) -> MenuView:
 
 UNHEARD_TEXT: Final = "🎤 Не разобрал голосовое — повтори или напиши текстом"
 UNHEARD_AGAIN_TEXT: Final = "🎤 Распознаю ещё раз…"
+SNOOZED_BY_TEXT_HEAD: Final = "⏰ Понял как «отложи напоминание»"
+NEW_ITEM_AGAIN_TEXT: Final = "↩️ Понял, это новая запись — сохраняю…"
 
 
 def unheard(raw_id: int) -> MenuView:
     """A voice note whose transcript was not speech, twice (docs/features/iteration-4.md §1): nothing was saved;
     [🔁 Ещё раз] transcribes the same file again (``AgainCb``)."""
     return UNHEARD_TEXT, markup([button("🔁 Ещё раз", AgainCb(raw=raw_id))])
+
+
+def snoozed_by_text(view: View, raw_id: int, item_id: int, *, undo: bool) -> View:
+    """A lone "через 5 минут" taken as a snooze of the reminder just sent (docs/analysis/usage-2026-11.md §3.6): the
+    edit's reply (``edit_applied``) under "⏰ Понял как «отложи напоминание»", with [↩️ Нет, это новая запись]
+    instead of [↩️ Отменить] (``undo``: the snooze can be taken back)."""
+    text, _ = view
+    return fit(f"{SNOOZED_BY_TEXT_HEAD}\n{text}"), new_item_keyboard(raw_id, item_id) if undo else None
+
+
+def new_item_again() -> View:
+    """The snooze reply after [↩️ Нет, это новая запись]: the card comes as a reply to the message itself."""
+    return NEW_ITEM_AGAIN_TEXT, None
 
 
 def unheard_again() -> View:
@@ -864,20 +884,35 @@ def reminder_message(
     now: datetime,
     *,
     parent_title: str | None = None,
+    snoozes: int = 0,
 ) -> MenuView:
     """Reminder: "🔔 <b>Купить наушники</b>" (the item's time is this notification, so no time line), then for a span
     "🗓 на этой неделе (до вс 11 окт)", for a deadline "⏳ срок: завтра" / "⏳ срок: сегодня в 15:00"; a reminder
     that comes noticeably late (``_late_line``) says when it was for. A step of a checklist names its parent
     (``parent_title``): "↳ шаг из «Переезд»". The buttons follow the item's type (``reminder_kind``,
-    ``keyboards.reminder_keyboard``, docs/features/iteration-4.md §3): [✅ Готово] / [⏰ 1 час] [⏰ 3 часа]
-    [📅 Завтра] for a one-off at a time, [➡️ След. неделя] (or «След. месяц») [📅 Выбрать день] [💤 Когда-нибудь] for
-    a span, "на днях" or a deadline, [⏰ 1 час] [⏹ Хватит повторять] for a series.
+    ``keyboards.reminder_keyboard``, docs/features/iteration-4.md §3): [✅ Готово] / [⏰ 30 мин] [⏰ 1 час]
+    [📅 Завтра] (from ``EVENING_FROM`` local time [☀️ Утром] instead) for a one-off at a time, [➡️ След. неделя] (or
+    «След. месяц») [📅 Выбрать день] [💤 Когда-нибудь] for a span, "на днях" or a deadline, [⏰ 1 час] [⏹ Хватит
+    повторять] for a series.
+
+    ``snoozes``: how many times this occurrence was snoozed by a button (``stale.snooze_count``). From
+    ``SNOOZE_LOOP`` a one-off says "🔁 Откладываешь 3-й раз" and offers [⏰ 1 час] [📅 Выбрать день]
+    [💤 Когда-нибудь] instead of the short snoozes (a series is left as it is).
 
     ``reminder`` is the one being sent (None when the message is re-rendered, e.g. after "↩️ Не сделано").
     """
-    text = _reminder_text(item, occ, reminder, prefs, now, parent_title=parent_title)
     kind = reminder_kind(item, occ)
-    return text, reminder_keyboard(occ.id, kind=kind, month=kind == "span" and item.period_kind == "month")
+    loop = kind != "series" and snoozes >= SNOOZE_LOOP
+    loop_line = f"🔁 Откладываешь {snoozes}-й раз" if loop else None
+    text = _reminder_text(item, occ, reminder, prefs, now, parent_title=parent_title, loop_line=loop_line)
+    keyboard = reminder_keyboard(
+        occ.id,
+        kind=kind,
+        month=kind == "span" and item.period_kind == "month",
+        evening=_local(now, prefs.zone).time() >= EVENING_FROM,
+        loop=loop,
+    )
+    return text, keyboard
 
 
 def _reminder_text(
@@ -888,12 +923,14 @@ def _reminder_text(
     now: datetime,
     *,
     parent_title: str | None = None,
+    loop_line: str | None = None,
 ) -> str:
     lines = [f"🔔 <b>{q(item.title)}</b>"]
     lines += filter(
         None,
         [
             _reminder_context(item, occ, prefs, now),
+            loop_line,
             _late_line(reminder, prefs, now),
             _parent_line(parent_title),
             _recurrence_line(item),
@@ -1022,18 +1059,31 @@ def downtime_notice(
     missed: int = 0,
     folded: date | None = None,
     morning: bool = False,
+    lost_morning: bool = False,
+    exit_reason: str | None = None,
 ) -> str:
     """The one (silent) message after the bot was down (docs/features/iteration-3.md §5): "😴 Меня не было с 19:00 до
     23:19 (компьютер спал?). Опоздало напоминаний: 1. Итог дня — в утреннем дайджесте." ``late`` counts the reminders
     of the gap that come late, ``held`` of them wait for the end of quiet hours (``held_until``): "… 1 — пришлю в
     08:00"; ``missed``: too old to send ("Не прислал устаревших напоминаний: 2 — эти дела в /today"); ``folded``: the
-    day whose evening digest goes into the morning digest (``morning``: it is still to come, else /today has them).
-    Times are local; the start gets its day when it is not the day the bot came back ("с вчера 19:00 до 08:30")."""
+    day whose evening digest goes into the morning digest (``morning``: it is still to come, else /today has them);
+    ``lost_morning``: the morning digest's window closed during the gap ("Утренний дайджест не прислал — …").
+    Times are local; the start gets its day when it is not the day the bot came back ("с вчера 19:00 до 08:30").
+    A long downtime that affected nothing gets the notice too: then, and whenever the last exit reason is known
+    (``exit_reason``, ``services.health``: "Причина: штатная остановка …"), the guess gives way to the length of the
+    gap ("с 10:00 до 14:00 (4 ч)")."""
     tz = prefs.zone
     back = _local(end, tz)
     since = _local(start, tz)
     since_text = fmt_time(since.time()) if since.date() == back.date() else fmt_dt(start, tz, now=end)
-    parts = [f"😴 Меня не было с {since_text} до {fmt_time(back.time())} (компьютер спал?)."]
+    affected = bool(late or held or missed or folded is not None or lost_morning)
+    reason = EXIT_REASONS.get(exit_reason or "")
+    gap = "компьютер спал?" if affected and reason is None else fmt_duration(int((end - start).total_seconds() // 60))
+    parts = [f"😴 Меня не было с {since_text} до {fmt_time(back.time())} ({gap})."]
+    if reason is not None:
+        parts.append(f"Причина: {reason}.")
+    if not affected:
+        parts.append("Напоминания и дайджесты это не задело.")
     if late:
         line = f"Опоздало напоминаний: {late}"
         if held and held_until is not None:
@@ -1045,6 +1095,8 @@ def downtime_notice(
     if folded is not None:
         whose = "Итог дня" if folded == back.date() else "Вчерашний итог"
         parts.append(f"{whose} — в утреннем дайджесте." if morning else f"{whose} не прислал — несделанное в /today.")
+    if lost_morning:
+        parts.append("Утренний дайджест не прислал — дела на сегодня в /today.")
     return " ".join(parts)
 
 
@@ -1546,8 +1598,42 @@ def _bar(ratio: float, width: int = 10) -> str:
     return "▓" * filled + "░" * (width - filled)
 
 
-def usage_text(summary: UsageSummary) -> str:
-    """Monthly AI spend: total vs budget, calls, breakdown by purpose."""
+# Why the process last stopped (``services.health`` EXIT_*), for the downtime notice and /usage.
+EXIT_REASONS: Final[Mapping[str, str]] = {
+    "shutdown": "штатная остановка (хостинг усыпил или перезапустил сервис, или его остановили)",
+    "stall": "завис фоновый цикл — бот перезапустился",
+    "crash": "упала фоновая задача — бот перезапустился",
+}
+
+
+def health_lines(health: Health, prefs: Prefs, now: datetime) -> list[str]:
+    """The /usage block about the process (``services.health``): last start, last exit and its reason, keep-alive.
+    Nothing stored: no lines."""
+    if health.empty:
+        return []
+    tz = prefs.zone
+    lines = ["", "🩺 <b>Работа бота</b>"]
+    if health.started_at is not None:
+        lines.append(f"Запущен: {fmt_dt(health.started_at, tz, now=now)}")
+    if health.exit_stale:  # the process before this one was killed: the stored exit is an older one
+        lines.append("Прошлая остановка: неизвестно (процесс убит без штатной остановки?)")
+    elif health.exit_at is not None:
+        reason = EXIT_REASONS.get(health.exit_reason or "", "причина неизвестна")
+        lines.append(f"Прошлая остановка: {fmt_dt(health.exit_at, tz, now=now)} — {esc(reason)}")
+    if health.keepalive_known:
+        if health.keepalive_failing and health.keepalive_fail_at is not None:
+            error = f" ({esc(health.keepalive_error)})" if health.keepalive_error else ""
+            line = f"Keep-alive: ⚠️ сбой {fmt_dt(health.keepalive_fail_at, tz, now=now)}{error}"
+            if health.keepalive_ok_at is not None:
+                line += f", до этого работал {fmt_dt(health.keepalive_ok_at, tz, now=now)}"
+            lines.append(line)
+        elif health.keepalive_ok_at is not None:
+            lines.append(f"Keep-alive: ✅ отвечал {fmt_dt(health.keepalive_ok_at, tz, now=now)}")
+    return lines
+
+
+def usage_text(summary: UsageSummary, health: Sequence[str] = ()) -> str:
+    """Monthly AI spend: total vs budget, calls, breakdown by purpose; then ``health`` (``health_lines``)."""
     lines = [f"💰 <b>Расходы на ИИ</b> · {esc(summary.month)}"]
     if summary.limit_usd > 0:
         ratio = summary.spent_usd / summary.limit_usd
@@ -1563,6 +1649,7 @@ def usage_text(summary: UsageSummary) -> str:
     for purpose, (calls, usd) in sorted(summary.by_purpose.items(), key=lambda kv: -kv[1][1]):
         lines.append(f"• {esc(PURPOSE_LABELS.get(purpose, purpose))} — {calls} · {fmt_money(usd)}")
     lines.append("<i>Лимит меняется в /settings → Бюджет.</i>")
+    lines.extend(health)
     return fit("\n".join(lines))
 
 
@@ -1601,7 +1688,7 @@ def help_text() -> str:
             "• «до пятницы», «к лету» (срок — 1 июня) — накануне в 19:00 и в сам день в 10:00,"
             " «на днях» — через 2 дня в 19:00",
             "• «когда-нибудь» — без напоминаний, такие записи в /someday",
-            "• в напоминании: ✅ Готово, ⏰ на 1 или 3 часа, 📅 на завтра (запись переезжает);"
+            "• в напоминании: ✅ Готово, ⏰ 30 мин или час, 📅 завтра / ☀️ утром (запись переезжает);"
             " у дел «на неделе», «до пятницы» — ➡️ на след. неделю, 📅 выбрать день, 💤 когда-нибудь",
             "• не нажал «Готово» — повторно не напомню, задача будет в вечернем итоге",
             "• повторы: «каждый день в 9 и 18» — один повтор; «Готово» закрывает текущий раз;"

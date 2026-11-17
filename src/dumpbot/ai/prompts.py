@@ -26,6 +26,11 @@ v9 (iteration 4, docs/features/iteration-4.md §2): several times a day are one 
 rule ("каждый день в 9:00 и 18:00" -> FREQ=DAILY;BYHOUR=9,18;BYMINUTE=0, when.time = the first); «больше не
 напоминай», «закрывай вообще», «хватит повторять», «останови повтор» are edit action stop_recurrence (a repeating item
 stops and this time is closed; a one-off is just done — the code reads these phrases too, ``domain.phrases``).
+v10 (docs/analysis/usage-2026-11.md §3.8): "в час" / "на час" as a time of day is 13:00 ("сегодня на час" was read as
+"через час"); "через час" stays in_min 60. A short reply that only moves the item is read by the code itself
+(``domain.phrases.quick_edit``) the same way. A date with a day number is a day, never a span: "17 декабря" came
+back as day d17 + period 2026-12 and became "sometime in December" (the code now pins such a pair too,
+``timeresolve.pin_day``).
 """
 
 from __future__ import annotations
@@ -36,7 +41,7 @@ from typing import Any
 
 from dumpbot.domain.prefs import Prefs
 
-PROMPT_VERSION = "v9"
+PROMPT_VERSION = "v10"
 
 # Telegram caps text at 4096 and captions at 1024 chars, so a real message is always sent in full;
 # this only guards against pathological inputs.
@@ -208,6 +213,18 @@ EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
         },
     ),
     (
+        "завтра на час записаться к врачу",
+        {
+            "items": [
+                {
+                    "kind": "task",
+                    "title": "Записаться к врачу",
+                    "when": {"text": "завтра на час", "day": "+1", "time": "13:00"},
+                }
+            ]
+        },
+    ),
+    (
         "buy milk after work",
         {"items": [{"kind": "purchase", "title": "Buy milk", "when": {"text": "after work", "time": "after_work"}}]},
     ),
@@ -314,12 +331,14 @@ TIME: describe it, NEVER compute dates. when = {{text: verbatim phrase, day, tim
 d-1 = last day | MM-DD | YYYY-MM-DD | weekend.
 - period, instead of day, for a fuzzy span: this_week (на этой неделе) | next_week (на следующей неделе) | \
 this_month | next_month | YYYY-MM (в октябре; any year) | spring | summer | autumn | winter (весной, летом, осенью, \
-зимой) | soon (на днях) | someday (когда-нибудь, потом как-нибудь: no date, no reminder).
+зимой) | soon (на днях) | someday (когда-нибудь, потом как-нибудь: no date, no reminder). \
+A day number is no span: "17 декабря" → day 12-17.
 - time: HH:MM (24h) or slot: morning (утром, с утра, in the morning), lunch (в обед, at lunch), afternoon (днём, \
 после обеда, in the afternoon), evening (вечером, tonight), after_work (после работы, after work), \
 night (ночью, перед сном, at night).
 - Hours 1-7 without утра/ночи/am are PM ("в 3" → 15:00). A bare "в 8"/"в 9" is ambiguous: the likelier one, \
-conf low, ask with both options. Hours 13-23 and 0 ("в 17", "00:15") are 24h, never ambiguous: never ask.
+conf low, ask with both options. Hours 13-23 and 0 ("в 17", "00:15") are 24h, never ambiguous: never ask. \
+"в час"/"на час" as a time of day = 13:00 (not a duration; "через час" → in_min 60).
 - in_min only for "через N минут/часов" (2 часа → 120); "через 3 дня" → day +3.
 - at: local YYYY-MM-DD[THH:MM] ONLY if day/time can't express it; use CAL.
 - The time is when the owner is notified ("встреча в 15" → 15:00), never earlier unless asked.

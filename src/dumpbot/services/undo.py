@@ -118,12 +118,20 @@ class Applied:
     changed: bool
 
 
-async def apply(session: AsyncSession, item_id: int, patch: EditPatch, prefs: Prefs, now: datetime) -> Applied:
+async def apply(
+    session: AsyncSession,
+    item_id: int,
+    patch: EditPatch,
+    prefs: Prefs,
+    now: datetime,
+    *,
+    occurrence_id: int | None = None,
+) -> Applied:
     """``items.apply_patch`` plus the undo of it (flushes, does not commit; ``items.NotFoundError`` for an unknown
-    item)."""
+    item). ``occurrence_id``: the instance the edit is about (a reply to its reminder), as in ``apply_patch``."""
     family = await _family(session, item_id)
     before = await _read(session, family)
-    result = await items.apply_patch(session, item_id, patch, prefs, now)
+    result = await items.apply_patch(session, item_id, patch, prefs, now, occurrence_id=occurrence_id)
     family = list(dict.fromkeys([*family, *await _family(session, item_id)]))
     after = await _read(session, family, known=before.rems)
     closed = 0

@@ -9,12 +9,14 @@ from typing import Any
 from sqlalchemy import select
 
 from dumpbot.ai.schemas import EditPatch, StepSpec
-from dumpbot.bot.cbdata import ItemCb, OccCb, UndoCb
-from dumpbot.bot.keyboards import undo_keyboard
-from dumpbot.bot.routers.callbacks import UNDO_ALREADY, UNDO_STALE
-from dumpbot.db.models import Item, Occurrence, RawMessage
+from dumpbot.bot import views
+from dumpbot.bot.cbdata import ItemCb, NewCb, OccCb, UndoCb
+from dumpbot.bot.keyboards import new_item_keyboard, undo_keyboard
+from dumpbot.bot.routers.callbacks import NEW_ITEM_ALREADY, NEW_ITEM_QUEUED, UNDO_ALREADY, UNDO_STALE
+from dumpbot.db.models import Item, Job, Occurrence, RawMessage
 from dumpbot.domain.prefs import Prefs
 from dumpbot.services import items, undo
+from dumpbot.services.ingest import NEW_ITEM_KEY
 
 REPLY = "✅ Закрыл «Купить наушники»"
 
@@ -127,3 +129,33 @@ async def test_undo_of_the_last_step_redraws_the_parent_card(feed, updates, seed
     assert (await _item(seed, step.item.id)).status == "open"
     redrawn = [e for e in tg.edits if e.message_id == 940]
     assert redrawn and "☐ 1. Упаковать вещи" in redrawn[-1].text
+
+
+# --- [↩️ Нет, это новая запись] (``NewCb``) under a snooze read from a lone "через 5 минут" ---------------------------
+
+
+async def test_not_a_snooze_undoes_it_and_queues_the_message_again(feed, updates, seed, tg, frozen, ctx):
+    created = await seed.item()
+    before = await _occurrences(seed, created.item.id)
+    raw = await apply(seed, frozen, created.item.id, when={"text": "через 5 минут", "in_min": 5})
+
+    def new_item():
+        return updates.callback(
+            NewCb(raw=raw.id, item=created.item.id),
+            message_id=951,
+            text="⏰ Понял как «отложи напоминание»",
+            reply_markup=new_item_keyboard(raw.id, created.item.id),
+        )
+
+    await feed(new_item())
+    await feed(new_item())
+
+    assert await _occurrences(seed, created.item.id) == before
+    assert tg.toasts == [NEW_ITEM_QUEUED, NEW_ITEM_ALREADY]
+    [edit] = tg.edits
+    assert edit.message_id == 951 and edit.text == views.NEW_ITEM_AGAIN_TEXT
+    async with seed.sessionmaker() as s:
+        stored = await s.get(RawMessage, raw.id)
+        assert stored.status == "new" and stored.raw_json[NEW_ITEM_KEY] is True
+        jobs = (await s.scalars(select(Job).where(Job.kind == "message"))).all()
+    assert [j.payload for j in jobs] == [{"raw_id": raw.id}]

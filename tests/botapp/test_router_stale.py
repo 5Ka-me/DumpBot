@@ -129,6 +129,31 @@ async def test_move_buttons_are_journaled_as_moves(feed, updates, seed, frozen) 
     assert [(r.data["action"], r.data.get("move")) for r in rows] == [("o:s60", None), ("o:tmr", True)]
 
 
+async def test_presses_that_changed_nothing_are_journaled_as_noop(feed, updates, seed, tg, frozen) -> None:
+    """An old 🌙 after the evening slot, a snooze of a done reminder: no snooze, no move (``"noop": true``)."""
+    created = await seed.item("Отчёт", when=When(text="сегодня в 12", time="12:00"))
+    occ_id = created.occurrence.id
+    frozen.now = local(2026, 10, 6, 21, 30)
+    await seed.bot_message(950, purpose="reminder", item_id=created.item.id, occurrence_id=occ_id)
+
+    await feed(updates.callback(OccCb(a="eve", id=occ_id), message_id=950))
+    await feed(updates.callback(OccCb(a="eve", id=occ_id), message_id=950))
+    await feed(updates.callback(OccCb(a="s60", id=occ_id), message_id=950))
+    await feed(updates.callback(OccCb(a="done", id=occ_id), message_id=950))
+    await feed(updates.callback(OccCb(a="tmr", id=occ_id), message_id=950))  # already done
+
+    rows = await _events(seed)
+    assert [(r.data["action"], r.data.get("noop"), r.data.get("move")) for r in rows] == [
+        ("o:eve", True, None),
+        ("o:eve", True, None),
+        ("o:s60", None, None),
+        ("o:done", None, None),
+        ("o:tmr", True, None),
+    ]
+    async with seed.sessionmaker() as s:
+        assert await stale.snooze_count(s, created.item.id, occ_id) == 1
+
+
 async def test_the_evening_digests_bulk_move_journals_each_item(feed, updates, seed, frozen) -> None:
     first = await seed.item("Отчёт", when=When(text="сегодня в 12", time="12:00"))
     second = await seed.item("Звонок", when=When(text="сегодня в 15", time="15:00"))

@@ -640,7 +640,7 @@ async def test_reply_edit_applies_once(ctx, add_raw, fake_ai, bot, make_items, t
 
 async def test_reply_edit_delete_shows_deleted_card(ctx, add_raw, fake_ai, bot, make_items, t0, get) -> None:
     [created] = await make_items({"kind": "idea", "title": "Подкаст"}, now=t0)
-    raw = await add_raw("удали", reply_item_id=created.item.id)
+    raw = await add_raw("удали эту идею", reply_item_id=created.item.id)
     fake_ai.push({"intent": "edit", "edit": {"action": "delete"}})
     await processor.handle_edit(ctx, {"raw_id": raw.id, "item_id": created.item.id})
     assert (await get(Item, created.item.id)).status == "deleted"

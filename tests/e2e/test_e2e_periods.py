@@ -213,10 +213,10 @@ async def test_someday_lives_in_its_own_list_until_it_gets_a_week(e2e: Any) -> N
 
     # a reply to the card gives it a week: both reminders, out of /someday
     e2e.ai.script(
-        "давай на следующей неделе",
+        "давай на следующей неделе, сейчас некогда",
         {"intent": "edit", "edit": {"when": {"text": "на следующей неделе", "period": "next_week"}}},
     )
-    reply = e2e.tg.push_message("давай на следующей неделе", reply_to=card)
+    reply = e2e.tg.push_message("давай на следующей неделе, сейчас некогда", reply_to=card)
     new_card = await e2e.card_for(reply)
     replying = e2e.ai.extraction_requests()[-1].line("REPLYING TO ITEM ")
     assert replying is not None and '"someday": true' in replying

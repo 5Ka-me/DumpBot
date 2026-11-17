@@ -33,15 +33,19 @@
    that day's morning digest is due: "«Сделать карту» висит 15 дней. Что делаем?" about the first of
    ``services.stale.candidates``. The morning digest picks it first and shows it even mid-span; the question follows
    the digest. Without a candidate the check waits ``STALE_CHECK_EVERY``;
-5. after a downtime, once the reminders it delayed are handled: one silent message, only if anything was affected
+5. after a downtime, once the reminders it delayed are handled: one silent message, if anything was affected
    (reminders sent late, held for the end of quiet hours or missed; a folded evening digest) — "😴 Меня не было с
    19:00 до 23:19 (компьютер спал?). Опоздало напоминаний: 1. Итог дня — в утреннем дайджесте."
-   (``views.downtime_notice``);
+   (``views.downtime_notice``) — or if the gap was ``DOWNTIME_NOTICE_AFTER_MIN`` (30 min; 0 = never) or longer even
+   though nothing was affected: "😴 Меня не было с 10:00 до 14:00 (4 ч). Напоминания и дайджесты это не задело."
+   Both name the reason of the last exit when it falls into the gap (``services.health``: "Причина: штатная
+   остановка …");
 6. heartbeat file (its mtime feeds the Docker healthcheck).
 
-Every reminder sent, every line of a sent digest or weekly review and every stale question go into the events
-journal (docs/features/iteration-4.md §5, ``services.events``: ``reminder_sent``, ``digest_item``, ``stale_ask``) after
-the message went out; a failed write is only logged.
+A digest that only repeats reminders goes out silently (``digest.tone``). Every reminder sent, every sent digest
+(silent or not, and why), every line of a sent digest or weekly review and every stale question go into the events
+journal (docs/features/iteration-4.md §5, ``services.events``: ``reminder_sent``, ``digest_sent``, ``digest_item``,
+``stale_ask``) after the message went out; a failed write is only logged.
 
 ``run`` registers with ``ctx.watchdog`` and beats before every tick, step and reminder. Silence for
 ``stall_limit_s`` means the loop is stuck (no single step legitimately takes that long): the process exits. A PC that
@@ -73,7 +77,7 @@ from dumpbot.context import AppContext
 from dumpbot.db.models import Item, Occurrence, OnceKey, Reminder
 from dumpbot.domain import quiet, timeresolve
 from dumpbot.domain.prefs import Prefs
-from dumpbot.services import app_state, digest, events, items, stale
+from dumpbot.services import app_state, digest, events, health, items, stale
 from dumpbot.workers.jobs import describe_error, forget_once, safe_traceback, stop_if_cancelled, try_once
 
 __all__ = [
@@ -101,6 +105,7 @@ MAX_SEND_ATTEMPTS: Final = 5
 DIGEST_WINDOW: Final = timedelta(hours=3)
 WEEKLY_LATE: Final = timedelta(hours=24)  # a weekly review not sent at its time still goes out this long after it
 DIGEST_KINDS: Final = ("morning", "evening")
+TONE_ERROR: Final = "tone_error"  # ``digest_sent`` reason: the silent / audible check failed, the digest rang
 WEEKLY: Final = "weekly"
 SUNDAY: Final = 6
 # The stale question (docs/features/iteration-4.md §4): no candidate -> the next look this much later.
@@ -112,6 +117,8 @@ STALL_AFTER: Final = timedelta(minutes=15)
 WATCH_NAME: Final = "scheduler"
 # Wall-clock silence between two ticks (normally <= scheduler_interval_s apart) that means the bot was down.
 GAP_AFTER: Final = timedelta(minutes=15)
+# The last exit (``services.health``) explains a downtime when it was stored this close before its start or inside it.
+EXIT_SLACK: Final = timedelta(minutes=1)
 # A reminder later than this that comes due inside quiet hours waits for their end (and then comes silently).
 HOLD_AFTER: Final = timedelta(minutes=30)
 LAST_TICK_KEY: Final = "scheduler:last_tick"
@@ -142,6 +149,7 @@ class Downtime:
     held_until: datetime | None = None  # when the held ones come
     folded: date | None = None  # the evening digest of this day goes into the next morning digest
     morning: bool = False  # ... and that morning digest is still to come (else /today lists the not-done items)
+    lost_morning: date | None = None  # the morning digest of this day (not empty) could not go out: its window closed
 
     def covers(self, fire_at: datetime) -> bool:
         """``fire_at`` fell into the gap: the reminder was due while the bot was down."""
@@ -149,7 +157,7 @@ class Downtime:
 
     @property
     def affected(self) -> bool:
-        return bool(self.late or self.held or self.missed or self.folded)
+        return bool(self.late or self.held or self.missed or self.folded or self.lost_morning)
 
 
 class Scheduler:
@@ -405,8 +413,13 @@ class Scheduler:
                 parent_title = None
                 if item.parent_id is not None:  # a step of a checklist names its parent
                     parent_title = await session.scalar(select(Item.title).where(Item.id == item.parent_id))
-                text, markup = views.reminder_message(item, occ, reminder, prefs, now, parent_title=parent_title)
-                item_id, occ_id, keyboard = item.id, occ.id, views.reminder_kind(item, occ)
+                keyboard = views.reminder_kind(item, occ)
+                # A one-off snoozed again and again offers a way out (``views.reminder_message``); a series never.
+                snoozes = await stale.snooze_count(session, item.id, occ.id) if keyboard != "series" else 0
+                text, markup = views.reminder_message(
+                    item, occ, reminder, prefs, now, parent_title=parent_title, snoozes=snoozes
+                )
+                item_id, occ_id = item.id, occ.id
             # No transaction is held while waiting for Telegram.
             message_id = await sender.send(
                 self._ctx, text, markup, purpose="reminder", item_id=item_id, occurrence_id=occ_id, silent=held
@@ -483,10 +496,29 @@ class Scheduler:
             for day in (today, today - timedelta(days=1)):
                 nominal = timeresolve.localize(day, at, tz).astimezone(UTC)
                 target = quiet.shift_out_of_quiet(nominal, prefs)
+                if kind == "morning" and self._digest_lost(target, now, prefs, since):
+                    await self._note_lost_morning(day, nominal, prefs)
                 if target <= now < target + DIGEST_WINDOW:
                     if not quiet.in_quiet_hours(now, prefs):  # late into quiet hours (the bot was down): dropped
                         await self._send_digest(kind, day.isoformat(), nominal, now, prefs)
                     break
+
+    def _digest_lost(self, target: datetime, now: datetime, prefs: Prefs, since: datetime | None) -> bool:
+        """A digest the bot was down for (no tick between ``since`` and its ``target``) can no longer go out: its window
+        closes before the next moment out of quiet hours."""
+        if self.downtime is None or since is None or not since < target <= now:
+            return False
+        return quiet.shift_out_of_quiet(now, prefs) >= target + DIGEST_WINDOW
+
+    async def _note_lost_morning(self, day: date, nominal: datetime, prefs: Prefs) -> None:
+        """The downtime notice tells about a morning digest lost to the gap — unless it went out before or would have
+        been empty (the evening one is folded instead: ``_fold_missed_evening``)."""
+        async with self._ctx.sessionmaker() as session:
+            if await session.get(OnceKey, f"digest:morning:{day.isoformat()}") is None:
+                if await digest.build_digest(session, "morning", prefs, nominal) is not None:
+                    if self.downtime is not None:
+                        self.downtime.lost_morning = day
+            await session.commit()
 
     async def _send_digest(self, kind: str, day: str, nominal: datetime, now: datetime, prefs: Prefs) -> None:
         """Only the caller that inserts ``digest:{kind}:{day}`` sends; the key is dropped again if sending fails. The
@@ -504,16 +536,29 @@ class Scheduler:
                     return
                 render = views.morning_digest if kind == "morning" else views.evening_digest
                 text, markup = render(data, prefs, now)
-                await sender.send(self._ctx, text, markup, purpose="digest")
+                tone = await self._tone(session, data, prefs, now)  # only repeats reminders: silent
+                await sender.send(self._ctx, text, markup, purpose="digest", silent=tone.silent)
             except Exception:
                 await session.rollback()
                 await forget_once(session, key)
                 await session.commit()
                 raise
-        log.info("%s digest for %s sent", kind, day)
+        log.info("%s digest for %s sent (%s)", kind, day, "silent" if tone.silent else "audible")
         if ask is not None:
             self._stale_pick = (_local_day(now, prefs), ask)
-        await events.record(self._ctx.autocommit, *digest_entries(kind, data, now))
+        sent = sent_entry(kind, silent=tone.silent, reason=tone.reason)
+        await events.record(self._ctx.autocommit, sent, *digest_entries(kind, data, now))
+
+    @staticmethod
+    async def _tone(session: AsyncSession, data: digest.DigestData, prefs: Prefs, now: datetime) -> digest.Tone:
+        """``digest.tone``; a failure only makes the digest audible (it is never held back by it). The check runs in a
+        savepoint, so a failed query does not spoil the session the digest is sent from."""
+        try:
+            async with session.begin_nested():
+                return await digest.tone(session, data, prefs, now)
+        except Exception as e:
+            log.warning("digest tone not known, sent audible: %s", describe_error(e))
+            return digest.Tone(False, TONE_ERROR)
 
     async def _weekly(self, now: datetime, prefs: Prefs, since: datetime | None) -> None:
         """The weekly review on Sundays at ``digest_weekly_time``: target out of quiet hours, sent within
@@ -559,7 +604,9 @@ class Scheduler:
                 await session.commit()
                 raise
         log.info("weekly review for %s sent", day)
-        await events.record(self._ctx.autocommit, *weekly_entries(data))
+        await events.record(
+            self._ctx.autocommit, sent_entry(WEEKLY, silent=False, reason=WEEKLY), *weekly_entries(data)
+        )
 
     def _stale_due(self, now: datetime, prefs: Prefs) -> bool:
         """The stale question may go out now: not in quiet hours, today's morning digest due already."""
@@ -659,12 +706,13 @@ class Scheduler:
 
     async def _report_downtime(self, now: datetime, prefs: Prefs) -> None:
         """The one silent notice after a downtime, once the reminders it delayed are handled (none waits for
-        Telegram, no backlog left) and only if something was affected. A failed send is tried again on the next
-        tick, for up to ``missed_grace_minutes`` after the bot came back."""
+        Telegram, no backlog left), if something was affected or the gap lasted ``DOWNTIME_NOTICE_AFTER_MIN`` or
+        longer (the owner learns that the host let the bot sleep). A failed send is tried again on the next tick, for
+        up to ``missed_grace_minutes`` after the bot came back."""
         dt = self.downtime
         if dt is None or self._backlog or self._unsent:
             return
-        if not dt.affected:
+        if not dt.affected and not self._long_gap(dt):
             await self._close_downtime()
             log.info("the downtime %s - %s affected nothing", dt.start.isoformat(), dt.end.isoformat())
             return
@@ -682,10 +730,32 @@ class Scheduler:
             missed=len(dt.missed),
             folded=dt.folded,
             morning=dt.morning,
+            lost_morning=dt.lost_morning is not None,
+            exit_reason=await self._exit_reason(dt),
         )
         await sender.send(self._ctx, text, purpose="notice", silent=True)
         await self._close_downtime()
         log.info("downtime notice sent")
+
+    def _long_gap(self, dt: Downtime) -> bool:
+        """The gap gets a notice of its own, affected or not (``DOWNTIME_NOTICE_AFTER_MIN``, 0 = never)."""
+        after = float(self._ctx.settings.downtime_notice_after_min)
+        return after > 0 and dt.end - dt.start >= timedelta(minutes=after)
+
+    async def _exit_reason(self, dt: Downtime) -> str | None:
+        """Why the process stopped during ``dt`` (``services.health``), None when unknown: no exit was stored in the
+        gap (the PC slept, the process was killed) or it could not be read."""
+        try:
+            async with self._ctx.sessionmaker() as session:
+                stored = await health.last_exit(session)
+                await session.commit()
+        except Exception as e:
+            log.warning("last exit not read: %s", describe_error(e))
+            return None
+        if stored is None:
+            return None
+        at, reason = stored
+        return reason if dt.start - EXIT_SLACK <= at <= dt.end else None
 
     async def _sleep_for(self, now: datetime) -> float:
         """Seconds until the next pending reminder, capped by ``settings.scheduler_interval_s``.
@@ -724,6 +794,13 @@ def digest_entries(kind: str, data: digest.DigestData, now: datetime) -> list[ev
         for section, rows in sections.items()
         for row in rows
     ]
+
+
+def sent_entry(kind: str, *, silent: bool, reason: str) -> events.Entry:
+    """``digest_sent`` of a sent digest / weekly review: whether it went out silently and why."""
+    return events.Entry(
+        events.DIGEST_SENT, source=events.SRC_DIGEST, data={"digest": kind, "silent": silent, "reason": reason}
+    )
 
 
 def weekly_entries(data: digest.WeeklyData) -> list[events.Entry]:

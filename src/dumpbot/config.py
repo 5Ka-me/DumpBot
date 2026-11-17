@@ -13,12 +13,14 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from dumpbot.db.engine import normalize_url
 
-# Render's free web service spins down after 15 minutes without inbound HTTP requests: a keep-alive ping must come
-# more often than that. ``bot.app.default_keepalive`` keeps the interval within these limits (with a warning);
-# Settings accepts any value, so a bad interval never stops a bot that does not even use keep-alive.
+# Render's free web service spins down after 15 minutes (900 s) without inbound HTTP requests: a keep-alive ping must
+# come often enough that one lost ping still leaves room for the next one within that window (KEEPALIVE_MAX_S * 2 <
+# 900; a failed ping is also retried sooner, ``keepalive.RETRY_S``). ``bot.app.keepalive_interval`` validates the
+# interval against these limits (out of them: the nearest limit, with a warning); Settings accepts any value, so a bad
+# interval never stops a bot that does not even use keep-alive.
 KEEPALIVE_MIN_S = 60.0
-KEEPALIVE_MAX_S = 840.0
-KEEPALIVE_DEFAULT_S = 600.0
+KEEPALIVE_MAX_S = 420.0
+KEEPALIVE_DEFAULT_S = 270.0
 
 # Stand-ins for a fallback model chutes has dropped (``ai.client.ChutesClient.fallback``), most preferred first among
 # models with the same JSON support (structured outputs, then JSON mode; in November 2026 only Qwen3.8 has the former).
@@ -93,6 +95,9 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     heartbeat_file: str = "/tmp/heartbeat"
     scheduler_interval_s: float = 30.0
+    # A downtime at least this long gets its silent notice even when it affected nothing (workers.scheduler, step 5);
+    # 0 = only when something was affected.
+    downtime_notice_after_min: float = 30.0
 
     # Free hosting (README, "Бесплатный хостинг: Render + Supabase").
     # Apply Alembic migrations before starting (hosts without a separate migrate step, e.g. Render's free tier).

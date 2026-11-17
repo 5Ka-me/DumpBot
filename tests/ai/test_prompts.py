@@ -29,7 +29,7 @@ def _line(prefix: str) -> str:
 
 
 def test_prompt_version():
-    assert PROMPT_VERSION == "v9"
+    assert PROMPT_VERSION == "v10"
 
 
 def test_lead_example_keeps_the_stated_time_in_the_title_and_notifies_before_it():
@@ -112,11 +112,11 @@ def test_static_prompt_size_budget():
     # (~350 tokens), v3 related items and steps (~300), v4 deadlines by a season / month (~60), v5 the 24h-hour and
     # stricter related rules (~35), v6 the notification time and its leads (~80), v7 the past-tense "done" line
     # (~45), v8 its limit to a message that only reports it and an example with the candidates (~60), v9 several
-    # times a day in one rule and the stop phrases, with an example each (~130); the static prompt is a cacheable
-    # prefix.
+    # times a day in one rule and the stop phrases, with an example each (~130), v10 "в час" / "на час" = 13:00 with
+    # an example (~55); the static prompt is a cacheable prefix.
     cyrillic = len(re.findall("[а-яА-ЯёЁ]", SYSTEM_PROMPT))
     estimate = cyrillic / 3 + (len(SYSTEM_PROMPT) - cyrillic) / 4
-    assert estimate < 2680
+    assert estimate < 2740
 
 
 def test_past_tense_done_of_an_open_task_is_an_edit():
@@ -381,3 +381,14 @@ def test_stop_phrases_are_a_stop_of_the_repetition():
         assert phrase in line, phrase
     [out] = [out for src, out in EXAMPLES if src.endswith("| закрывай вообще")]
     assert Extraction.model_validate(out).edit.action == "stop_recurrence"
+
+
+def test_at_one_is_one_pm():
+    """v10 (docs/analysis/usage-2026-11.md §3.8): "в час" / "на час" as a time of day is 13:00, "через час" stays a
+    delay; the example resolves to 13:00."""
+    assert '"в час"/"на час" as a time of day = 13:00 (not a duration; "через час" → in_min 60).' in _line(
+        "- Hours 1-7"
+    )
+    [out] = [out for src, out in EXAMPLES if src.startswith("завтра на час")]
+    [item] = Extraction.model_validate(out).items
+    assert (item.when.day, item.when.time) == ("+1", "13:00")

@@ -4,20 +4,23 @@
 dispatcher); ``__main__`` only adds logging and polling. Tests call the same factories with a fake bot session,
 fake background runners and a fake exit function.
 
-Lifecycle (``dp.startup`` / ``dp.shutdown``): at startup the owner's command menu and menu button are set, the job
-worker and the scheduler start as tasks and, with ``WEBAPP_ENABLED``, the Mini App's web server starts
-(docs/features/iteration-2.md §D; the menu button opens it when ``WEBAPP_URL`` is set, else it is the commands menu),
-and with ``KEEPALIVE_URL`` the keep-alive ping (``dumpbot.keepalive``: free hosts sleep without inbound requests).
-A task that stops unexpectedly is logged and the process exits with code 1 (Docker restarts it). So does a task that
-stops making progress (a hung await, a blocked event loop): ``ctx.watchdog`` watches the loops from a thread (the
-keep-alive ping is not watched and never stops the process). At shutdown the keep-alive ping stops and the web server
-stops taking requests first, updates still being handled may finish (``InFlight``), the tasks are cancelled and
-awaited, then the resources are closed.
+Lifecycle (``dp.startup`` / ``dp.shutdown``): at startup, first (before any slow Telegram call: a free host that
+restarted the service must get its inbound requests soon) the Mini App's web server starts with ``WEBAPP_ENABLED``
+(docs/features/iteration-2.md §D) and the keep-alive ping with ``KEEPALIVE_URL`` (``dumpbot.keepalive``: free hosts
+sleep without inbound requests); then the start is noted (``services.health``), the owner's command menu and menu
+button are set (the menu button opens the Mini App when ``WEBAPP_URL`` is set, else it is the commands menu) and the
+job worker and the scheduler start as tasks. A task that stops unexpectedly is logged and the process exits with code
+1 (Docker restarts it). So does a task that stops making progress (a hung await, a blocked event loop):
+``ctx.watchdog`` watches the loops from a thread (the keep-alive ping is not watched and never stops the process).
+Each exit path first notes its reason in ``app_state`` (best effort, a few seconds at most). At shutdown the reason is
+noted, the keep-alive ping stops and the web server stops taking requests first, updates still being handled may
+finish (``InFlight``), the tasks are cancelled and awaited, then the resources are closed.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import math
 import os
@@ -54,7 +57,8 @@ from dumpbot.bot.routers.common import FAILED
 from dumpbot.config import KEEPALIVE_DEFAULT_S, KEEPALIVE_MAX_S, KEEPALIVE_MIN_S, Settings
 from dumpbot.context import AppContext
 from dumpbot.db.engine import make_engine, make_sessionmaker
-from dumpbot.keepalive import KeepAlive, is_internal_host, url_host
+from dumpbot.keepalive import KeepAlive, Report, is_internal_host, url_host
+from dumpbot.services import health
 from dumpbot.workers.jobs import describe_error, safe_traceback
 
 if TYPE_CHECKING:
@@ -70,6 +74,7 @@ Cleanup = Callable[[], Awaitable[None]]
 FAILED_MESSAGE: Final = "😢 Что-то пошло не так, сообщение не обработано — попробуй ещё раз."
 CRASH_EXIT_CODE: Final = 1
 DRAIN_TIMEOUT_S: Final = 10.0  # how long shutdown waits for updates still being handled
+EXIT_NOTE_TIMEOUT_S: Final = 5.0  # how long an exit path waits for its reason to be stored
 MENU_BUTTON_TEXT: Final = "📱 Свалка"
 
 
@@ -103,10 +108,13 @@ def default_web(ctx: AppContext) -> WebServer | None:
     return WebServer(ctx, host=settings.webapp_host, port=settings.webapp_port, static_dir=static_dir)
 
 
-def default_keepalive(settings: Settings, http: aiohttp.ClientSession) -> KeepAlive | None:
+def default_keepalive(
+    settings: Settings, http: aiohttp.ClientSession, *, report: Report | None = None
+) -> KeepAlive | None:
     """The keep-alive ping of ``KEEPALIVE_URL`` on the shared HTTP session, or None when it is empty (or not an
     http(s):// address: then a warning, and the bot runs without it). An address inside the container or a private
-    network gets a warning but is pinged anyway; the interval is kept within limits (``keepalive_interval``)."""
+    network gets a warning but is pinged anyway; the interval is kept within limits (``keepalive_interval``).
+    ``report`` gets each ping's outcome (``services.health.Recorder.keepalive``)."""
     url = settings.keepalive_url.strip()
     if not url:
         return None
@@ -120,7 +128,7 @@ def default_keepalive(settings: Settings, http: aiohttp.ClientSession) -> KeepAl
             "through their public address, e.g. https://<service>.onrender.com/healthz",
             host,
         )
-    return KeepAlive(url, http, interval_s=keepalive_interval(settings.keepalive_interval_s))
+    return KeepAlive(url, http, interval_s=keepalive_interval(settings.keepalive_interval_s), report=report)
 
 
 def keepalive_interval(value: float) -> float:
@@ -164,6 +172,7 @@ class Lifecycle:
         keepalive: KeepAlive | None = None,
         cleanup: Cleanup | None = None,
         exit_func: Callable[[int], Any] = os._exit,
+        recorder: health.Recorder | None = None,
     ) -> None:
         self._ctx = ctx
         self._runners = runners
@@ -171,13 +180,24 @@ class Lifecycle:
         self.keepalive = keepalive
         self._cleanup = cleanup
         self._exit = exit_func
+        self._recorder = recorder  # None: no diagnostics in app_state (tests without a DB)
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._exiting: asyncio.Task[None] | None = None
         self._stopping = False
         self.tasks: dict[str, asyncio.Task[None]] = {}
         self.web: WebServer | None = None
         self.in_flight = InFlight()  # registered on the dispatcher by build_dispatcher
 
     async def startup(self, bot: Bot) -> None:
+        """The web server and the keep-alive ping first (neither needs Telegram), then the note of the start, the
+        menus and the background tasks."""
         self._stopping = False
+        self._loop = asyncio.get_running_loop()
+        await self._start_web()
+        if self.keepalive is not None:
+            self.keepalive.start()
+        if self._recorder is not None:
+            await self._recorder.started()
         await self._set_commands(bot)
         await self._set_menu_button(bot)
         for name, runner in self._runners(self._ctx).items():
@@ -186,15 +206,14 @@ class Lifecycle:
             self.tasks[name] = task
         self._ctx.watchdog.start(self._on_stall)
         log.info("started background tasks: %s", ", ".join(self.tasks) or "none")
-        await self._start_web()
-        if self.keepalive is not None:
-            self.keepalive.start()
 
     async def shutdown(self) -> None:
-        """Stop the keep-alive ping and the web server, let running update handlers finish, stop the background
-        tasks, close the resources."""
+        """Note the exit, stop the keep-alive ping and the web server, let running update handlers finish, stop the
+        background tasks, close the resources."""
         self._stopping = True
         self._ctx.watchdog.stop()
+        if self._recorder is not None and self._exiting is None:
+            await self._recorder.exited(health.EXIT_SHUTDOWN)
         if self.keepalive is not None:
             await self.keepalive.stop()
         await self._stop_web()
@@ -255,7 +274,7 @@ class Lifecycle:
             log.warning("stopping the Mini App web server failed: %s", describe_error(e))
 
     def _on_done(self, task: asyncio.Task[None]) -> None:
-        if self._stopping or task.cancelled():
+        if self._stopping or task.cancelled() or self._exiting is not None:
             return
         exc = task.exception()
         if exc is None:
@@ -264,17 +283,46 @@ class Lifecycle:
             log.critical(
                 "background task %s crashed: %s; exiting\n%s", task.get_name(), describe_error(exc), safe_traceback(exc)
             )
-        logging_setup.flush()
-        self._exit(CRASH_EXIT_CODE)
+        if self._recorder is None:
+            logging_setup.flush()
+            self._exit(CRASH_EXIT_CODE)
+            return
+        self._exiting = asyncio.create_task(self._note_and_exit(health.EXIT_CRASH), name="dumpbot-exit")
+
+    async def _note_and_exit(self, reason: str) -> None:
+        """Store the exit reason (best effort, ``EXIT_NOTE_TIMEOUT_S`` at most), then exit."""
+        try:
+            if self._recorder is not None:
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(self._recorder.exited(reason), EXIT_NOTE_TIMEOUT_S)
+        finally:
+            logging_setup.flush()
+            self._exit(CRASH_EXIT_CODE)
 
     def _on_stall(self, stalled: dict[str, float]) -> None:
-        """Called from the watchdog thread: the event loop may be blocked, so this exits directly."""
+        """Called from the watchdog thread: the event loop may be blocked, so the exit reason is handed to the loop
+        and waited for ``EXIT_NOTE_TIMEOUT_S`` at most, then this exits directly."""
         if self._stopping:
             return
         details = ", ".join(f"{name} for {age:.0f} s" for name, age in sorted(stalled.items()))
         log.critical("background loop made no progress (%s); exiting", details)
+        self._note_from_thread(health.EXIT_STALL)
         logging_setup.flush()
         self._exit(CRASH_EXIT_CODE)
+
+    def _note_from_thread(self, reason: str) -> None:
+        """Best effort: never raises, never waits longer than ``EXIT_NOTE_TIMEOUT_S``."""
+        loop, recorder = self._loop, self._recorder
+        if recorder is None or loop is None or loop.is_closed():
+            return
+        try:
+            future = asyncio.run_coroutine_threadsafe(recorder.exited(reason), loop)
+        except Exception:
+            return
+        try:
+            future.result(timeout=EXIT_NOTE_TIMEOUT_S)
+        except Exception:  # incl. the timeout: the loop is blocked
+            future.cancel()
 
 
 async def on_error(event: ErrorEvent) -> bool:
@@ -369,13 +417,15 @@ async def build_app(
     ctx = AppContext(settings=settings, sessionmaker=sessionmaker, bot=bot, ai=ai, stt=stt)
     quiet_requests.install(ctx)
     resources = _Resources(bot=bot, ai=ai, stt=stt, http=http, engine=engine)
+    recorder = health.Recorder(sessionmaker)
     lifecycle = Lifecycle(
         ctx,
         runners=runners,
         web=web,
-        keepalive=default_keepalive(settings, http),
+        keepalive=default_keepalive(settings, http, report=recorder.keepalive),
         cleanup=resources.close,
         exit_func=exit_func,
+        recorder=recorder,
     )
     dp = build_dispatcher(ctx, lifecycle=lifecycle)
     return App(ctx=ctx, dp=dp, bot=bot, lifecycle=lifecycle, cleanup=resources.close)

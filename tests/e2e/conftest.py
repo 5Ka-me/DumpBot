@@ -930,6 +930,7 @@ def make_settings(
         default_tz="Europe/Warsaw",
         heartbeat_file=str(heartbeat),
         scheduler_interval_s=30.0,
+        downtime_notice_after_min=0,  # time jumps freely here: a gap alone gets a notice only where a test asks
         **miniapp,
         **(llm or {}),
     )

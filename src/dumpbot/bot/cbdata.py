@@ -22,14 +22,15 @@ ItemCb    ``i:<a>:<item id>``           Item card actions (``a``):
                                         ``split``   🪄 break the task into steps (job "split" -> the AI)
                                         ``rel``     🔗 send the cards of the related items (up to 3)
 OccCb     ``o:<a>:<occurrence id>``     Occurrence actions (cards and reminders): ``done``, ``undone``,
-                                        ``s60`` / ``s180`` (snooze 1 / 3 h), ``tmr`` (snooze to tomorrow);
+                                        ``s30`` / ``s60`` (snooze 30 min / 1 h), ``tmr`` (snooze to tomorrow),
+                                        ``mrn`` (☀️ tomorrow's ``Prefs.slot_morning``, offered from 18:00);
                                         reminders by item type (docs/features/iteration-4.md §3): ``nw`` /
                                         ``nm`` (➡️ the item to the next week / month), ``smd`` (💤 когда-нибудь),
                                         ``pick`` (📅 the message turns into a 7-day picker, DayCb), ``rem``
                                         (← back from the picker to the reminder), ``stop`` (⏹ stop the series
                                         and close this instance; also after ✅ on a series' reminder).
-                                        Old reminders still carry ``s15`` (snooze 15 min) and ``eve`` (🌙 today's
-                                        ``Prefs.slot_evening``): both keep working
+                                        Old reminders still carry ``s15`` (snooze 15 min), ``s180`` (3 h) and
+                                        ``eve`` (🌙 today's ``Prefs.slot_evening``): all keep working
 KindCb    ``k:<item id>:<kind>``        Set the item's category; ``k`` is a ``domain.kinds.Kind`` code
 AskCb     ``a:<raw id>:<n>``            Answer option ``n`` (index in ``Ask.options``) of a clarifying question
                                         about raw message ``raw`` (-> job "clarify")
@@ -61,6 +62,10 @@ AgainCb   ``vr:<raw id>``               [🔁 Ещё раз] under "🎤 Не р
 DayCb     ``dy:<occurrence id>:<d>``    A day of the [📅 Выбрать день] picker (docs/features/iteration-4.md §3):
                                         move the item of the occurrence to local day ``d`` (``YYYYMMDD``) at its
                                         own time of day, or ``task_default_time`` (``items.move_to_day``)
+NewCb     ``nn:<raw id>:<item id>``     [↩️ Нет, это новая запись] under a snooze read from a lone "через 5 минут"
+                                        (docs/analysis/usage-2026-11.md §3.6): undo that snooze of ``item`` and
+                                        process raw message ``raw`` again as a new message
+                                        (``processor.not_a_snooze``)
 StaleCb   ``st:<a>:<item id>``          The answer to "«…» висит 15 дней. Что делаем?" (docs/features/iteration-4.md
                                         §4, ``STALE_ACTIONS``): ``done`` (✅ Сделано), ``smd`` (💤 Когда-нибудь),
                                         ``del`` (🗑 Удалить), ``keep`` (Оставить: nothing changes, the count of
@@ -98,9 +103,12 @@ ITEM_ACTIONS: Final[frozenset[str]] = frozenset(
 )
 STEP_ACTIONS: Final[frozenset[str]] = frozenset({"done", "undo"})
 SNOOZE_EVENING: Final = "eve"
-# Snooze actions -> minutes (None = tomorrow, same local time); "eve" is today's evening slot.
-SNOOZE_MINUTES: Final[dict[str, int | None]] = {"s15": 15, "s60": 60, "s180": 180, "tmr": None}
-SNOOZE_ACTIONS: Final[frozenset[str]] = frozenset({*SNOOZE_MINUTES, SNOOZE_EVENING})
+SNOOZE_MORNING: Final = "mrn"
+# Snooze actions -> minutes (None = tomorrow, same local time); "eve" is today's evening slot, "mrn" tomorrow's
+# morning slot. New reminders offer s30 / s60 / tmr (mrn instead of tmr from 18:00); s15 / s180 / eve live on in
+# old messages.
+SNOOZE_MINUTES: Final[dict[str, int | None]] = {"s15": 15, "s30": 30, "s60": 60, "s180": 180, "tmr": None}
+SNOOZE_ACTIONS: Final[frozenset[str]] = frozenset({*SNOOZE_MINUTES, SNOOZE_EVENING, SNOOZE_MORNING})
 # Reminders of a span / "на днях" / a deadline (docs/features/iteration-4.md §3): next week / month, someday, the
 # day picker and back from it; ⏹ of a series.
 NEXT_SPAN: Final[dict[str, str]] = {"nw": "next_week", "nm": "next_month"}
@@ -191,6 +199,11 @@ class DayCb(CallbackData, prefix="dy"):
     d: str  # local day, DIGEST_DAY_FMT
 
 
+class NewCb(CallbackData, prefix="nn"):
+    raw: int
+    item: int
+
+
 class StaleCb(CallbackData, prefix="st"):
     a: str  # STALE_ACTIONS
     id: int  # item id
@@ -210,4 +223,5 @@ ALL_CALLBACKS: Final[tuple[type[CallbackData], ...]] = (
     AgainCb,
     DayCb,
     StaleCb,
+    NewCb,
 )

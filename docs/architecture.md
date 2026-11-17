@@ -477,7 +477,8 @@ PROMPT_VERSION: str  # "v8" (итерация 2: when.period; related / steps / 
                      # CANDIDATES → edit {target: X, action: done}, иначе — прошедший факт;
                      # v8: только если сообщение лишь об этом; просит ещё что-то новое → save, ничего не теряется;
                      # v9 (итерация 4, §2): несколько времён в день — один item, все в rrule (BYHOUR/BYMINUTE);
-                     # «больше не напоминай», «закрывай вообще», «хватит повторять» → edit.action stop_recurrence)
+                     # «больше не напоминай», «закрывай вообще», «хватит повторять» → edit.action stop_recurrence;
+                     # v10 (2026-11): «в час» / «на час» как время суток = 13:00, «через час» — in_min 60)
 
 @dataclass
 class ExtractInput:
@@ -551,7 +552,9 @@ async def split_steps(client: ChutesClient, settings: Settings, inp: SplitInput)
 «в 8», «в 9 или в 21», «до 20 в 8», «к 20 окт в 8», «в восемь двадцать» (двадцать — минуты), «двадцать пятого в
 восемь» (дата), пустая фраза (`when.time` — лишь догадка модели). Время записи с этим часом остаётся, `conf` low →
 med; время другой половины суток (или его нет) заменяется закреплённым часом, `conf` не меняется; другой час или
-`at`/`in_min`/`period` — вопрос остаётся.
+`at`/`in_min`/`period` — вопрос остаётся. 2026-11: «голый» час читается с «утром / вечером / днём / ночью» в фразе
+времени (а если там их нет и запись в сообщении одна — во всём сообщении, когда оно называет только одну половину
+суток: «Утром… часов в 8» → 08:00; при нескольких записях «утром» может относиться к другой); без них «голые» 1–7 — PM, как в промпте («в 4» → 16:00); «голые» 8–12 по-прежнему спрашиваются.
 
 Схема `Extraction` (ai/schemas.py): до `MAX_ITEMS=20` записей, `title` ≤ 120, `tags` ≤ 6, `image.text` ≤ 4000 и т.д.
 Ограничения остаются в JSON-схеме (подсказка для constrained decoding), а при валидации слишком длинные строки
@@ -629,6 +632,7 @@ def moved_entries(occurrences, source: str) -> list[Entry]               # ма�
 | `miniapp` | `web.server.journal_middleware` (внешний) | source `miniapp`; item = `{id}` у `/api/items/…`, `/api/steps/…`; data `{"route": "POST /api/items/{id}/done", "status": 200}`; только прошедшие initData (не 401/403), без опросов `GET /api/jobs/{id}`, `GET /api/inbox/{id}` и картинок; пишется в фоне (`JournalWrites`: задачи на приложении, по порядку вызовов, дожидаются при остановке сервера) — aiohttp обрабатывает запросы одного keep-alive соединения по очереди, и следующий вызов не ждёт записи |
 | `reminder_sent` | `Scheduler._deliver` после `sent` | source `reminder`; item, occurrence; data `{"reminder": id, "late_min": N, "kb": "timed"\|"span"\|"series", "held"?: true}` (`kb` — набор кнопок, `views.reminder_kind`) |
 | `digest_item` | `Scheduler._send_digest` / `_send_weekly` после отправки | source `digest`; строка раздела (`views.morning_sections` без сделанных / `views.evening_sections` / `views.weekly_sections`): item, occurrence; data `{"digest": "morning", "sec": "o"}` (`"weekly"`) |
+| `digest_sent` | `Scheduler._send_digest` / `_send_weekly` после отправки | source `digest`; data `{"digest": "morning", "silent": bool, "reason": "repeats"}` (`digest.tone`: беззвучно, когда дайджест только повторяет напоминания; обзор недели — всегда со звуком, reason `"weekly"`) |
 | `edit` | `processor.handle_edit` / `handle_edit_time` / `_apply_edit` после ответа; `DigestCb` и `POST /api/today/move` (массовый перенос) | правка сообщением (ответ на карточку / напоминание, описанием, «🕒 Время»): source `text`, item, data `{"move": bool}` (`PatchResult.moved`: запись встала на другой день — не новый час того же дня и не первая дата записи без своей); перенос невыполненного: source `digest` / `miniapp`, item и occurrence каждой перенесённой, data `{"move": true}` |
 | `stale_ask` | `Scheduler._ask_stale` после отправки | source `stale`; item; data `{"digests": N, "moves": M}` |
 
@@ -1130,6 +1134,12 @@ rrule — так же (`lost_times_warning`, с моментами её lead).
 понятую правку — без второго `extract` и без проверки бюджета (`split` — сразу вызов split), ответ как при правке
 сразу (`_apply_edit`, once_key `edit:{raw}:{item}` в той же транзакции); запись удалили — «🤷 Не нашёл эту запись».
 Невалидный сохранённый patch → прежний путь через ИИ.
+2026-11: ответ, который целиком лишь переносит / удаляет / закрывает запись («отложи на полчаса», «на вечер», «завтра
+утром», «на 13:00», «на час», «удали», «сделано»: `phrases.quick_edit`), применяется без ИИ и бюджета через `_apply_edit`
+(с `occurrence_id`, ответ с «↩️ Отменить», once_key `edit:{raw}:{item}`). `handle_message`: «через 5 минут» / «3 минуты»
+отдельным текстом (не ответ) в течение `SNOOZE_BY_TEXT` (15 мин) после отправленного напоминания (`reminders.sent_at`)
+переносит его экземпляр (`_apply_edit(as_snooze=True)`, кнопка `NewCb` «↩️ Нет, это новая запись» →
+`not_a_snooze`: undo + raw снова `new` с `raw_json[NEW_ITEM_KEY]` и job "message", dedupe `msg-new:{raw}`).
 `handle_edit_time(ctx, {"item_id","text"})` — из кнопки «🕒 Время»: текст пользователя → `extract(reply_item=…,
 text="перенеси на: …")` → `apply_patch` только с when/rrule/lead из ответа модели (title/kind/action отбрасываются).
 Нет годного времени (нет when/rrule/lead или when не разрешается) → ничего не меняется, ответ «🤷 Не понял время —
@@ -1150,6 +1160,9 @@ now}` от кнопки «🪄 Разбить на шаги» (`now` нажат�
 `{ok, reason, message, …}` (→ `Job.result`). `ask_question(ctx, question, prefs, now) -> QueryAnswer` — `POST /api/ask`
 (бюджет → `extract(force_query)` → `run_question`: строки QuerySpec и ответ словами).
 `handle_clarify(ctx, {"raw_id","option"})` — повтор `extract(clarification=option)` → `replace_items_for_raw` → карточки.
+2026-11: ответ-время («08:00», `extract.ask_option_time`) при сохранённом id спрошенной записи (`raw_json[ASK_KEY]["item_id"]`)
+меняет время самой записи (`when_spec` с новым `time`, от времени сообщения → `apply_patch`) — без второго вызова ИИ и без
+удалённого дубля; повтор, `at`/`in_min`/`period`, Mini App, закрытая запись → прежний путь.
 Не более одного раза на raw: once_key `clarify-done:{raw_id}` коммитится вместе с новыми записями и проверяется в начале
 (повторный запуск job после рестарта не платит за ИИ и не заменяет записи снова).
 
@@ -1299,10 +1312,12 @@ def reminder_message(item: Item, occ: Occurrence, reminder: Reminder, prefs: Pre
     # "🔔 <b>Купить наушники</b>" (+ «🗓 на этой неделе (до вс 11 окт)» / «⏳ срок: завтра»; без «через 5 мин»;
     # пришедшее позже своего времени больше чем на 2 мин — «⏰ сегодня 13:00 · опоздал на 5 ч»)
     # итерация 4, §3 — кнопки по типу записи (reminder_kind(item, occ) -> "timed" | "span" | "series"):
-    # разовая со временем / датой / без даты — [✅ Готово] / [⏰ 1 час] [⏰ 3 часа] [📅 Завтра];
+    # разовая со временем / датой / без даты — [✅ Готово] / [⏰ 30 мин] [⏰ 1 час] [📅 Завтра] (с 18:00 местного —
+    # [☀️ Утром] = завтра в slot_morning); отложенная кнопками ≥ 3 раз (snoozes=stale.snooze_count) — строка
+    # «🔁 Откладываешь N-й раз» и [⏰ 1 час] [📅 Выбрать день] [💤 Когда-нибудь];
     # срок (неделя / месяц / сезон), «на днях», дедлайн — [✅ Готово] / [➡️ След. неделя] (месяц: «След. месяц»)
     # [📅 Выбрать день] [💤 Когда-нибудь]; повтор — [✅ Готово] / [⏰ 1 час] [⏹ Хватит повторять].
-    # 🌙 «Вечером» и «⏰ 15 мин» у новых напоминаний нет (старые кнопки работают). day_picker(item, occ, days, …) —
+    # 🌙 «Вечером», «⏰ 15 мин» и «⏰ 3 часа» у новых напоминаний нет (старые кнопки работают). day_picker(item, occ, days, …) —
     # напоминание + «📅 На какой день перенести?», [пн 26] … (DayCb), [Другая дата…] (ItemCb time), [← Назад];
     # reminder_moved(item, occ, reminders, …) — «➡️ перенёс · <строка времени карточки>» без кнопок;
     # reminder_someday(item), reminder_stopped(item) — без кнопок
@@ -1408,7 +1423,8 @@ DigestCb после переноса пишет в журнал `edit` на ка
 Итерация 4: AgainCb `vr:<raw>` [🔁 Ещё раз] — `processor.retry_unheard`, сообщение → «🎤 Распознаю ещё раз…» без
 кнопок, 👀 на голосовое, тост «🔁 Распознаю ещё раз» (второе нажатие — «Уже распознаю ещё раз…»). Каждая команда и
 каждое нажатие кнопки после обработки пишутся в журнал (`bot.journal`, §5).
-Итерация 4, §2-3 — кнопки напоминания: OccCb `s180` [⏰ 3 часа] (`snooze(minutes=180)`); `nw` / `nm` [➡️ След. неделя /
+Итерация 4, §2-3 — кнопки напоминания: OccCb `s30` [⏰ 30 мин] (`snooze(minutes=30)`), `mrn` [☀️ Утром]
+(`snooze(at=timeresolve.tomorrow_morning)`, перенос); старый `s180` [⏰ 3 часа] тоже работает; `nw` / `nm` [➡️ След. неделя /
 месяц] — `apply_patch(when={period: next_week / next_month})` (срок с ролью `event`, как ответ «давай на следующей
 неделе»), сообщение → `reminder_moved`; `smd` [💤 Когда-нибудь] — `apply_patch(when={period: someday})`; `pick`
 [📅 Выбрать день] — сообщение → `day_picker` (`items.picker_days`), `rem` [← Назад] — снова напоминание; DayCb
@@ -1455,11 +1471,17 @@ traceback в логе только у ошибок настройки — `is_se
 базе; у остальных `describe_error` + `safe_traceback`: в тексте ошибки запроса SQL с параметрами и сохранённые
 значения, а движок миграций создаётся с `hide_parameters=True`; после миграций логирование настраивается заново:
 `fileConfig` из alembic.ini его заменяет). `KEEPALIVE_URL` — `KeepAlive` (`dumpbot/keepalive.py`) на общей
-aiohttp-сессии раз в `KEEPALIVE_INTERVAL_S` (60–840 с; значение вне границ `default_keepalive` заменяет ближайшим с
-предупреждением, а не останавливает бота) делает GET своего публичного `/healthz` (адрес внутри контейнера или частной
+aiohttp-сессии через `FIRST_PING_S` (15 с) после старта, дальше раз в `KEEPALIVE_INTERVAL_S` (по умолчанию 270,
+границы 60–420 с: после одного потерянного пинга следующий успевает до 15 минут; значение вне границ
+`keepalive_interval` заменяет ближайшим с предупреждением, а не останавливает бота), а после неудачи — через
+`RETRY_S` (45 с, удваивается до интервала), делает GET своего публичного `/healthz` (адрес внутри контейнера или частной
 сети — `localhost`, `0.0.0.0`, частный IP, имя без точек — даёт предупреждение при старте): Render усыпляет бесплатный сервис после 15 минут без входящих запросов, а long polling
-— исходящий. `Lifecycle` запускает его рядом с веб-сервером и останавливает перед ним; в watchdog он не входит, ошибки —
-WARNING не чаще раза в час, только тип ошибки или HTTP-статус. `DATABASE_URL` вида `postgres://` / `postgresql://`
+— исходящий. `Lifecycle` запускает веб-сервер и его первыми, до вызовов Telegram и фоновых задач, и останавливает перед
+веб-сервером; в watchdog он не входит, первая ошибка серии — WARNING, повторы — не чаще раза в час, только тип ошибки
+или HTTP-статус. Диагностика в `app_state` (`services.health`, best effort, таймаут 5 с): `process:last_start` при
+старте, `process:last_exit` `{at, reason}` при штатной остановке (`shutdown`) и перед каждым `os._exit` (`stall` —
+watchdog, `crash` — упала фоновая задача), `keepalive:last_ok` / `keepalive:last_fail` `{at, error}`; показывается
+внизу `/usage`, причина остановки — в сообщении о простое. `DATABASE_URL` вида `postgres://` / `postgresql://`
 получает драйвер asyncpg (`db.engine.normalize_url`, в `Settings` и в migrations/env.py); ошибки БД в логах —
 `ProgrammingError (UndefinedTableError 42P01) at …` (тип ошибки драйвера и SQLSTATE, без текста).
 
