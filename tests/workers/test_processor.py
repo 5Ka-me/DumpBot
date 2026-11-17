@@ -763,6 +763,29 @@ async def test_edit_time_job(ctx, fake_ai, bot, make_items, t0, occurrences_of, 
     assert bot.reactions == [(555, "👌")]
 
 
+@pytest.mark.parametrize(("text", "hour", "minute"), [("9.05", 9, 5), ("10.10", 10, 10)])
+async def test_edit_time_with_a_dotted_clock_time_asks_the_ai(
+    ctx, fake_ai, bot, make_items, t0, occurrences_of, local, text, hour, minute
+) -> None:
+    # "9.05": 09:05 or 9 May? Not read by the code; the AI's 09:05 stands (review)
+    [created] = await make_items({"kind": "task", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=t0)
+    fake_ai.push(
+        {"intent": "edit", "edit": {"when": {"text": text, "day": "2026-10-07", "time": f"{hour:02d}:{minute:02d}"}}}
+    )
+    await processor.handle_edit_time(ctx, {"item_id": created.item.id, "text": text, "message_id": 556})
+    assert len(fake_ai.inputs) == 1
+    [occ] = [o for o in await occurrences_of(created.item.id) if o.status == "open"]
+    assert occ.due_at == local(2026, 10, 7, hour, minute)
+
+
+async def test_edit_time_with_a_date_needs_no_ai(ctx, fake_ai, bot, make_items, t0, occurrences_of, local) -> None:
+    [created] = await make_items({"kind": "task", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=t0)
+    await processor.handle_edit_time(ctx, {"item_id": created.item.id, "text": "17 декабря", "message_id": 559})
+    assert fake_ai.inputs == []
+    [occ] = [o for o in await occurrences_of(created.item.id) if o.status == "open"]
+    assert (occ.due_at, occ.precision) == (local(2026, 12, 17, 10, 0), "date")  # a day alone: a bare date, as ever
+
+
 @pytest.mark.parametrize(
     "edit",
     [

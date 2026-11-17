@@ -263,6 +263,22 @@ async def test_rrule_turns_one_off_into_series(session, make, occurrences_of, re
     assert await reminders_of(nxt.id) == [(local(2026, 10, 16, 15, 0), "pending", 0, False)]
 
 
+async def test_rrule_until_a_date_in_the_text_does_not_start_there(session, make, local, now, prefs):
+    # "каждый понедельник до 17 декабря": the date ends the series; it starts from the item's own date (review)
+    [c] = await make({"kind": "event", "title": "Планёрка", "when": {"day": "+1", "time": "15:00"}}, now=now)
+    edit = patch(rrule="FREQ=WEEKLY;BYDAY=MO;UNTIL=20261217T235959", when={"text": "каждый понедельник до 17 декабря"})
+    result = await items.apply_patch(session, c.item.id, edit, prefs, now)
+    assert result.warnings == []
+    assert result.occurrence.due_at == local(2026, 10, 12, 15, 0)
+
+
+async def test_rrule_with_a_start_the_model_read_as_d17_starts_on_the_texts_date(session, make, local, now, prefs):
+    [c] = await make({"kind": "event", "title": "Планёрка", "when": {"day": "+1", "time": "15:00"}}, now=now)
+    edit = patch(rrule="FREQ=WEEKLY;BYDAY=MO", when={"text": "с 17 декабря по понедельникам", "day": "d17"})
+    result = await items.apply_patch(session, c.item.id, edit, prefs, now)
+    assert result.occurrence.due_at == local(2026, 12, 21, 15, 0)
+
+
 async def test_rrule_of_an_item_with_a_lead_repeats_the_stated_time(session, make, occurrences_of, local, now, prefs):
     # "Планёрка (15:00)" notified at 14:45, then "повторяй каждую неделю": the series is at 15:00, each due 14:45.
     spec = {"kind": "event", "title": "Планёрка (15:00)", "when": {"day": "FR", "time": "15:00"}, "lead": [15]}

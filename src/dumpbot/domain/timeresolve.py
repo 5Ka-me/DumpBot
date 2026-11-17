@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Final
 
 from dateutil.relativedelta import relativedelta
 
-from dumpbot.domain import phrases, quiet, recurrence
+from dumpbot.domain import dates, phrases, quiet, recurrence
 from dumpbot.domain.kinds import ACTIONABLE, Precision, SourceKind
 from dumpbot.domain.recurrence import localize
 from dumpbot.dto import ReminderPlan, Resolution
@@ -56,8 +56,10 @@ __all__ = [
     "resolve_range",
     "resolve_when",
     "series_rule",
+    "series_when",
     "shift_back",
     "shift_forward",
+    "text_date",
     "tomorrow",
     "when_period",
 ]
@@ -91,6 +93,9 @@ _NO_DUE_PRECISIONS: Final[frozenset[str]] = frozenset({"none", "someday"})
 _MONTH_RE = re.compile(r"^(\d{4})-(\d{2})$")
 _EXPLICIT_DATE_RE = re.compile(r"^(\d{4}-)?\d{2}-\d{2}$")
 _DAY_OF_MONTH_RE = re.compile(r"^d(-1|[1-9]|[12]\d|3[01])$")
+# A year-less date from the text this far ahead has just passed this year (today's, its time gone): it asks.
+_PASSED_DATE_DAYS: Final = 300
+_UNTIL_RE = re.compile(r"UNTIL=\d{4}(\d{2})(\d{2})")
 _SEASON_FIRST_MONTH: Final[dict[str, int]] = {"spring": 3, "summer": 6, "autumn": 9, "winter": 12}  # 3 months each
 _PERIOD_KINDS: Final[dict[str, str]] = {
     "this_week": "week",
@@ -169,7 +174,7 @@ def resolve_item(item: ExtractedItem, now: datetime, prefs: Prefs, *, source: So
     )
 
 
-def resolve_when(when: When, now: datetime, prefs: Prefs) -> WhenResult:
+def resolve_when(when: When, now: datetime, prefs: Prefs, *, text_first: bool = True) -> WhenResult:
     """(due_at UTC | None, precision, warnings, needs_confirm) — without reminders; also used for edits.
 
     Field priority: ``at`` > ``in_min`` > ``period`` > (``day`` and/or ``time``). An empty When gives
@@ -178,9 +183,14 @@ def resolve_when(when: When, now: datetime, prefs: Prefs) -> WhenResult:
     precision "soon"; a week / month / season -> its reminder (2), precision "period" (``_period_due``); with role
     ``deadline`` ("до конца недели") -> the last working day of the span as a plain date, but "к лету" / "до октября"
     (``text`` says by the span, not by its end, and the span has not begun) -> its first day.
+
+    ``text_first``: an explicit date in ``text`` beats the model's day (``text_date``); False for the start of a
+    series, whose text may name its end ("каждый понедельник до 17 декабря": ``series_when``). A weekday in the text
+    that the date does not fall on ("в пятницу 17 декабря", a Thursday) asks (needs_confirm).
     """
     now_utc = _as_utc(now)
-    when = pin_day(when, now_utc, prefs)
+    said = when
+    when = pin_day(text_date(when, now_utc, prefs) if text_first else when, now_utc, prefs)
     if when.at:
         return _resolve_at(when.at, now_utc, prefs)
     if when.in_min:
@@ -197,6 +207,14 @@ def resolve_when(when: When, now: datetime, prefs: Prefs) -> WhenResult:
         return None, "none", [WARN_BAD_TIME], True
     if precision == "exact" and _ambiguous_early_hour(t, when.text):
         confirm = True
+    named = dates.named_weekday(when.text)
+    if named is not None and named != due_local.weekday() and dates.explicit_date(when.text, lenient=True):
+        confirm = True  # "в пятницу 17 декабря" with 17 December a Thursday: which one?
+    year_less = (m := _DATE_RE.match(when.day or "")) is not None and m[1] is None
+    if year_less and when.day != said.day and (due_local.date() - now_local.date()).days > _PASSED_DATE_DAYS:
+        # The text's year-less date has just passed ("17 ноября в 15:00" said at 20:00 on the 17th, read by the model
+        # as "+0"): a year on, but asked — the model's "+0" used to ask too (moved to tomorrow).
+        warnings, confirm = [*warnings, WARN_PAST_DATE], True
     return due_local.astimezone(UTC), precision, warnings, confirm
 
 
@@ -403,13 +421,15 @@ def period_bounds(period: str, now: datetime, prefs: Prefs) -> tuple[date, date]
     raise ValueError(f"no dates for period {period!r}")
 
 
-def when_period(when: When, now: datetime, prefs: Prefs) -> tuple[str | None, date | None, date | None]:
+def when_period(
+    when: When, now: datetime, prefs: Prefs, *, text_first: bool = True
+) -> tuple[str | None, date | None, date | None]:
     """(``PeriodKind``, start, end) the item keeps for a When whose time is a fuzzy span, else (None, None, None).
 
     week / month / season / soon come with their dates (``period_bounds``), someday without. A deadline
     "до конца недели" (role ``deadline``) is a plain date, and ``at`` / ``in_min`` win over a period.
     """
-    when = pin_day(when, now, prefs)
+    when = pin_day(text_date(when, now, prefs) if text_first else when, now, prefs)
     period = when.period
     if not period or when.at or when.in_min:
         return None, None, None
@@ -445,6 +465,78 @@ def pin_day(when: When, now: datetime, prefs: Prefs) -> When:
         return when  # "+1", "next FR" next to a span: a stray guess, the span wins as before
     pinned = _day_in_span(day, period, now, prefs)
     return when.model_copy(update={"period": None, "day": pinned.isoformat() if pinned else day})
+
+
+def text_date(when: When, now: datetime, prefs: Prefs) -> When:
+    """Text first: an explicit calendar date in ``when.text`` ("17 декабря", "17.12", "December 17": ``dates``) beats
+    the model's own reading of it. Live (2026-11-17): "17 декабря" came back as day "d17" (the 17th of this month,
+    today) and the reminder went off the same evening.
+
+    With such a date the When becomes ``day`` "MM-DD" ("YYYY-MM-DD" when the phrase names the year; MM-DD resolves to
+    the nearest one not past, ``_resolve_day``) and no ``period``; ``time`` stays. A model day that already is that
+    date (MM-DD or YYYY-MM-DD with the same month and day, and year if the phrase has one) is kept as is. ``at`` on
+    another date gives way too, keeping its clock time; ``in_min`` stays only when it lands on that date ("17
+    ноября через 2 часа" said on the 17th). No date in the text: the When as it is.
+
+    A dotted pair is a clock time as often as a date ("9.05", "17.12"): ``dates`` leaves it out after "в" / "к" /
+    "до"… and next to a day word ("завтра 9.10"), unless the model's own day is that day of the month ("к 17.12" read
+    as "d17"); and when the model read it as that clock time ("9.05" -> time 09:05, on a day other than "d9") its
+    reading stands. A ``time`` that is the date misread as a clock ("17.12" with "d17" and 17:12) is dropped unless
+    the phrase names that time itself.
+    """
+    found = dates.explicit_date(when.text)
+    dom_day = _DAY_OF_MONTH_RE.match(when.day or "")
+    if found is None and dom_day is not None:  # "к 17.12" with the model's "d17": the model says it is a date too
+        lenient = dates.explicit_date(when.text, lenient=True)
+        found = lenient if lenient is not None and lenient.day == int(dom_day[1]) else None
+    if found is None:
+        return when
+    year, month, dom = found
+    clock = f"{dom:02d}:{month:02d}"
+    if dates.clock_reading(when.text) and when.time == clock and not (dom_day and int(dom_day[1]) == dom):
+        return when  # "завтра 9.05" / "9.05" read as 09:05: the model's reading of an ambiguous pair stands
+    spec = f"{year:04d}-{month:02d}-{dom:02d}" if year else f"{month:02d}-{dom:02d}"
+
+    def same(d: date) -> bool:
+        return (d.month, d.day) == (month, dom) and (year is None or d.year == year)
+
+    update: dict[str, object] = {"period": None}
+    if when.at:
+        day_s, _, time_s = when.at.partition("T")
+        try:
+            if same(date.fromisoformat(day_s)):
+                return when
+        except ValueError:
+            pass
+        update.update(at=None, day=spec, time=time_s or when.time)
+    elif when.in_min:
+        lands = (_as_utc(now) + timedelta(minutes=when.in_min)).astimezone(prefs.zone).date()
+        if same(lands):
+            return when
+        update.update(in_min=None, day=spec)
+    elif (m := _DATE_RE.match(when.day or "")) and (m[2], m[3]) == (f"{month:02d}", f"{dom:02d}"):
+        if year is not None and m[1] is not None and int(m[1]) != year:
+            update["day"] = spec
+    else:
+        update["day"] = spec
+    time_s = update.get("time", when.time)
+    if time_s == clock and dom <= 23 and time(dom, month) not in phrases.clock_times(when.text):
+        update["time"] = None  # "17.12" read as 17:12
+    return when.model_copy(update=update)
+
+
+def series_when(when: When, rule: str, now: datetime, prefs: Prefs) -> When:
+    """The start of a series with an explicit date in its text: only a start day the model gave is read from the
+    text ("с 17 декабря по понедельникам" read as "d17" starts on 17 December), and not a date that ends the series
+    (the rule's UNTIL: "каждый понедельник до 17 декабря"). Its time, ``at`` and the rest stay the model's."""
+    if not when.day:
+        return when
+    found = dates.explicit_date(when.text)
+    until = _UNTIL_RE.search(rule)
+    if found is None or (until and (int(until[1]), int(until[2])) == (found.month, found.day)):
+        return when
+    day = text_date(when, now, prefs).day
+    return when if not day else when.model_copy(update={"day": day})
 
 
 def _day_in_span(day: str, period: str, now: datetime, prefs: Prefs) -> date | None:
@@ -515,9 +607,10 @@ def _resolve_recurring(
     if when is not None and when.day:
         # "с понедельника каждый день", "каждые 2 недели, начиная со следующей пятницы": the series starts there,
         # and an interval rule keeps the phase of DTSTART. A day in the past (or unreadable) starts today — and today
-        # counts while one of its times is still ahead.
+        # counts while one of its times is still ahead. "с 17 декабря" read as "d17": the text's date (series_when).
         try:
-            first, _, _ = _resolve_day(when.day, day_times[-1], now_local, prefs, timed=precision != "default")
+            day = series_when(when, rule, now_utc, prefs).day
+            first, _, _ = _resolve_day(day, day_times[-1], now_local, prefs, timed=precision != "default")
             start = max(first.date(), start)
         except (ValueError, KeyError):
             pass

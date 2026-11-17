@@ -104,6 +104,7 @@ src/dumpbot/
     quiet.py               тихие часы                                                                [domain]
     fmt.py                 русское форматирование дат/длительностей                                  [domain]
     phrases.py             фразы, которые код читает сам: «хватит повторять», времена суток (итерация 4) [domain]
+    dates.py               явная дата из фразы времени: «17 декабря», «17.12» (текст первичен, §4.1)  [domain]
   ai/
     schemas.py                                                                                        [foundation ✔]
     client.py              ChutesClient (chat completions, цены, учёт расходов)                      [ai]
@@ -200,6 +201,26 @@ def localize(d: date, t: time, tz: ZoneInfo) -> datetime
 def resolve_item(item: ExtractedItem, now: datetime, prefs: Prefs, *, source: SourceKind) -> Resolution
 def resolve_when(when: When, now: datetime, prefs: Prefs) -> tuple[datetime | None, Precision, list[str], bool]
     """(due_at UTC | None, precision, warnings, needs_confirm) — без напоминаний; используется и для правок."""
+def text_date(when: When, now: datetime, prefs: Prefs) -> When
+    """Текст первичен (2026-11-17: «17 декабря» пришло как day d17 → «сегодня»). Явная дата в when.text
+    («17 декабря», «17-го дек.», «8 мар», «17.12», «17.12.2026», «December 17»: domain/dates.py `explicit_date`)
+    побеждает day модели: day = MM-DD (YYYY-MM-DD, если назван год; MM-DD → ближайшая непрошедшая), period = None,
+    time остаётся; at на другой день → эта дата с его временем; in_min остаётся, только если попадает в эту дату.
+    День модели, уже равный этой дате, не трогается. Вызывается в начале resolve_when и when_period (до pin_day),
+    т.е. и для правок (`text_first=False` — для старта серии). Нет даты/диапазон/неуверенность → When как есть.
+    Правила explicit_date: число без месяца («17-го») и месяц без числа («в декабре») — не дата; «D.MM»/«D/MM» без
+    года — дата при двузначном месяце и без единицы после («1/2», «1.05 часа», «17.12 вечера» — не даты); точечная
+    пара с часом 0-23 — не дата после «в/к/с/до/по/через» и рядом со словом дня/времени суток («завтра 9.10»,
+    «в пятницу 8.10», «утром 9.05» — это время), кроме случая, когда day модели — dN того же числа («к 17.12» +
+    d17 → 17 декабря); если модель прочла такую пару как время («9.05» → 09:05) — её прочтение остаётся.
+    Диапазоны, две даты, «после/накануне/перед 17 декабря» → None; «за 2 дня до 17 декабря» — 17 декабря (lead).
+    resolve_when: день недели в тексте, не совпавший с датой («в пятницу 17 декабря», а это четверг) → needs_confirm;
+    дата из текста без года, ушедшая на год вперёд (только что прошла: «17 ноября в 15:00» в 20:00 17-го) →
+    WARN_PAST_DATE + needs_confirm."""
+def series_when(when: When, rule: str, now: datetime, prefs: Prefs) -> When
+    """Старт серии: из текста исправляется только день, который дала модель («с 17 декабря по понедельникам» как
+    d17 → 17 декабря), и не дата из UNTIL правила («каждый понедельник до 17 декабря» — конец серии). Используют
+    _resolve_recurring и services.items._series_start."""
 def plan_reminders(due_at: datetime, precision: Precision, role: str, lead: list[int] | None,
                    prefs: Prefs, now: datetime, *, period: tuple[date, date] | None = None,
                    catch_up: bool = False) -> tuple[ReminderPlan, ...]
@@ -1146,6 +1167,8 @@ text="перенеси на: …")` → `apply_patch` только с when/rrule
 напиши, например, «завтра в 15:00».» + реакция 🤔. С `message_id` — не более одного раза (once_key
 `edit-time-done:{item}:{msg}` коммитится вместе с правкой и проверяется в начале). После правки —
 `cards.after_steps` (новое время отмеченного шага открывает закрытого родителя, его карточка перерисовывается).
+2026-11-17: ответ, который читает `phrases.quick_edit` («17 декабря», «25.12», «17.12.2026», «завтра в 15:00»), идёт
+без ИИ и бюджета; точечная пара без года, которая может быть временем («9.05», «на 10.10», «17.12»), — к ИИ.
 Итерация 2, C: перед `extract()` — `query.related_candidates` по тексту сообщения (не для `?`-вопросов) →
 `ExtractInput.related`; в `create_items` уходят их id (`related_allowed`). Карточку получает и запись с чек-листом или
 похожими. `edit.action == "split"` (ответ на карточку или правка по target) и job `"split"` `{item_id, message_id,

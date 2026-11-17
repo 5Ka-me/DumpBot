@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from datetime import time
 from typing import Any, Final
 
+from dumpbot.domain.dates import explicit_date
 from dumpbot.domain.fmt import fmt_time
 
 __all__ = [
@@ -301,6 +302,15 @@ _SLOT_WORDS: Final[dict[str, tuple[str, str]]] = {
     "на ночь": ("night", "night"),
 }
 _SLOT_RE: Final = re.compile("|".join(sorted(_SLOT_WORDS, key=len, reverse=True)))
+# A calendar date first ("17 декабря", "на 17-го декабря", "в четверг 17 декабря", "25.12", "17.12.2026"), read by
+# ``dates.explicit_date``; a time of day may follow ("17 декабря в 15:00", "17.12.2026 утром").
+_DATE_LEAD_RE: Final = re.compile(
+    rf"(?:на\s+)?(?:(?:в|во)\s+(?:{'|'.join(_WEEKDAYS)})\s+)?"
+    r"(?P<date>\d{1,2}(?:\s*-?\s*го)?\s+[а-яa-z]+(?:\s+20\d{2})?|\d{1,2}\.\d{2}(?:\.\d{2}|\.\d{4})?)(?=\s|$)"
+)
+# A dotted pair without a year that is a clock time as well ("9.05", "10.10", "17.12": 09:05? 9 May?): no date here,
+# the AI reads it (as before dates were read); "25.12" (25 is no hour) and "17.12.2026" are dates.
+_CLOCK_PAIR_RE: Final = re.compile(r"(?:[01]?\d|2[0-3])\.\d{2}")
 _CLOCK_RE: Final = re.compile(
     r"(?:(?P<prep>на|в|во|к)\s+)?(?:(?P<one>час)|(?P<h>[01]?\d|2[0-3])(?:(?P<sep>[:.])(?P<mm>[0-5]\d))?"
     r"(?:\s*(?P<part>утра|вечера|дня|ночи))?)"
@@ -371,6 +381,9 @@ def quick_edit(text: str | None) -> QuickEdit | None:
       to the AI (it asks), and so is "на 15" (minutes?);
     - a day, alone or with one of those times: "завтра", "завтра утром", "на субботу", "во вторник в 18:00",
       "на выходные";
+    - a calendar date, alone or with one of those times: "17 декабря", "на 17-го декабря", "в четверг 17 декабря",
+      "25.12", "17.12.2026", "17 декабря в 15:00" -> ``day`` MM-DD / YYYY-MM-DD (``dates.explicit_date``); a dotted
+      pair without a year that is a clock time too ("17.12", "на 10.10", "9.05": 09:05 or 9 May?) is for the AI;
     - "на следующую неделю" / "на следующий месяц" -> ``period``;
     - "удали" -> delete; "выполнено", "сделано", "готово", "закрой" -> done.
     """
@@ -442,6 +455,17 @@ def _quick_when(words: str, *, verb: str | None = None) -> dict[str, Any] | None
         return {"text": text, "period": "next_week" if week else "next_month"}
     when: dict[str, Any] = {"text": text}
     rest = words
+    if (
+        (m := _DATE_LEAD_RE.match(rest))
+        and not _CLOCK_PAIR_RE.fullmatch(m["date"])
+        and (found := explicit_date(re.sub(r"\s*-?\s*го\b", "-го", m["date"])))
+    ):
+        year, month, dom = found
+        when["day"] = f"{year:04d}-{month:02d}-{dom:02d}" if year else f"{month:02d}-{dom:02d}"
+        rest = rest[m.end() :].strip()
+        if rest and (at := _time_of_day(rest)) is None:
+            return None
+        return when | ({"time": at} if rest else {})
     if m := _DAY_RE.match(rest):
         if m["rel"]:
             when["day"] = {"сегодня": "+0", "завтра": "+1", "послезавтра": "+2"}[m["rel"]]

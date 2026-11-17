@@ -238,21 +238,35 @@ async def test_when_from_the_picker(api, make_items) -> None:
 
 async def test_when_by_text_runs_the_edit_time_job(api, make_items, fake_ai, run_jobs, jobs_all, bot) -> None:
     [created] = await make_items({"kind": "task", "title": "Созвон", "when": TOMORROW_13})
-    reply = await api.post(f"/api/items/{created.item.id}/when", {"text": "в пятницу в 18"})
+    reply = await api.post(f"/api/items/{created.item.id}/when", {"text": "в пятницу часов в 6 вечера"})
     assert reply.status == 202 and reply.data["pending"] is False
     job_id = reply.data["job_id"]
     [job] = await jobs_all()
-    assert job.kind == "edit_time" and job.payload["app"] is True and job.payload["text"] == "в пятницу в 18"
+    assert (
+        job.kind == "edit_time" and job.payload["app"] is True and job.payload["text"] == "в пятницу часов в 6 вечера"
+    )
 
-    fake_ai.push({"intent": "edit", "edit": {"when": {"text": "в пятницу в 18", "day": "FR", "time": "18:00"}}})
+    fake_ai.push(
+        {"intent": "edit", "edit": {"when": {"text": "в пятницу часов в 6 вечера", "day": "FR", "time": "18:00"}}}
+    )
     assert await run_jobs() == 1
     status = (await api.get(f"/api/jobs/{job_id}")).data
     assert status["status"] == "done"
     assert status["result"] == {"ok": True, "reason": None, "message": None, "item_id": created.item.id, "warnings": []}
-    assert fake_ai.inputs[0].text == "перенеси на: в пятницу в 18"
+    assert fake_ai.inputs[0].text == "перенеси на: в пятницу часов в 6 вечера"
     item = (await api.get(f"/api/items/{created.item.id}")).data
     assert item["occurrence"]["due_local"] == "2026-10-09T18:00"
     assert bot.texts == []  # the app shows it, not the chat
+
+
+async def test_when_by_text_the_code_reads_itself_needs_no_ai(api, make_items, fake_ai, run_jobs, bot) -> None:
+    [created] = await make_items({"kind": "task", "title": "Созвон", "when": TOMORROW_13})
+    job_id = (await api.post(f"/api/items/{created.item.id}/when", {"text": "17 декабря в 18:00"})).data["job_id"]
+    assert await run_jobs() == 1
+    assert (await api.get(f"/api/jobs/{job_id}")).data["result"]["ok"] is True
+    assert fake_ai.inputs == []  # "17 декабря в 18:00" is read by phrases.quick_edit
+    item = (await api.get(f"/api/items/{created.item.id}")).data
+    assert item["occurrence"]["due_local"] == "2026-12-17T18:00"
 
 
 async def test_when_by_text_not_understood(api, make_items, fake_ai, run_jobs, bot) -> None:

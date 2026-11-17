@@ -558,7 +558,8 @@ async def handle_edit_time(ctx: AppContext, payload: dict[str, Any]) -> dict[str
     [Другая дата…] — that instance moves, and the reminder message shows the move ("➡️ перенёс · …").
 
     Only the time changes (when / repetition / lead of the model's patch; a title, category or "удали" read into
-    the answer is dropped). An answer without a usable time changes nothing: "🤷 Не понял время…" and 🤔.
+    the answer is dropped). An answer without a usable time changes nothing: "🤷 Не понял время…" and 🤔. A short
+    answer the code reads itself ("17 декабря", "завтра в 15:00", "через час": ``_quick_time``) needs no AI call.
     """
     item_id = int(payload["item_id"])
     text = str(payload.get("text") or "").strip()
@@ -574,13 +575,16 @@ async def handle_edit_time(ctx: AppContext, payload: dict[str, Any]) -> dict[str
             if await session.get(OnceKey, key) is not None:
                 return None
     prefs = await _prefs(ctx)
-    await _check_budget(ctx, prefs, [], message_id=message_id)
+    quick = _quick_time(text)  # "17 декабря", "завтра в 15:00": read by the code, no AI call (and no budget)
+    if quick is None:
+        await _check_budget(ctx, prefs, [], message_id=message_id)
     now = _payload_time(payload.get("now")) or clock.utcnow()
     try:
         async with ctx.sessionmaker() as session:
             snapshot = await items_svc.item_snapshot(session, item_id, prefs, now)
-        inp = ExtractInput(text=f"перенеси на: {text}", source="text", now=now, prefs=prefs, reply_item=snapshot)
-        out = await _extract(ctx, prefs, inp)
+        if quick is None:
+            inp = ExtractInput(text=f"перенеси на: {text}", source="text", now=now, prefs=prefs, reply_item=snapshot)
+            quick = (await _extract(ctx, prefs, inp)).extraction.edit
     except items_svc.NotFoundError:
         await _send(ctx, ITEM_GONE_TEXT, prefs=prefs, reply_to=message_id, purpose="answer", app=app)
         return _outcome(False, "gone", ITEM_GONE_TEXT) if app else None
@@ -594,7 +598,7 @@ async def handle_edit_time(ctx: AppContext, payload: dict[str, Any]) -> dict[str
         await _give_up(ctx, prefs, [], FAILED_EDIT_TEXT, e, reply_to=message_id, app=app)
         return _outcome(False, "failed", FAILED_EDIT_TEXT) if app else None
 
-    patch = _time_patch(out.extraction.edit, now, prefs)
+    patch = _time_patch(quick, now, prefs)
     if patch is None:
         await _send(ctx, TIME_NOT_UNDERSTOOD_TEXT, prefs=prefs, reply_to=message_id, purpose="answer", app=app)
         if message_id:
@@ -633,6 +637,15 @@ async def _reminder_moved(ctx: AppContext, prefs: Prefs, message_id: int | None,
 def _outcome(ok: bool, reason: str | None = None, message: str | None = None, **extra: Any) -> dict[str, Any]:
     """``Job.result`` of a job started from the Mini App: ``{"ok", "reason", "message", …}`` (message in Russian)."""
     return {"ok": ok, "reason": reason, "message": message, **extra}
+
+
+def _quick_time(text: str) -> EditPatch | None:
+    """A "🕒 Время" answer the code reads itself (``phrases.quick_edit``: "17 декабря", "17.12 в 15:00", "завтра
+    утром", "через час"), else None (the AI reads it). Only a move counts: "удали" here is not a time."""
+    quick = phrases.quick_edit(text)
+    if quick is None or quick.action != "update" or quick.when is None:
+        return None
+    return EditPatch(when=When.model_validate(quick.when))
 
 
 def _time_patch(edit: EditPatch | None, now: datetime, prefs: Prefs) -> EditPatch | None:

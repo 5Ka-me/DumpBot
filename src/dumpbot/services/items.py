@@ -1375,7 +1375,9 @@ async def _set_rrule(
     # The series repeats the time the owner stated: the reference occurrence's due plus its lead.
     ref_at = _stated_at(item, reference, prefs) if reference is not None else None
     ref_precision = reference.precision if reference is not None else None
-    start, time_spec = _series_start(patch.when, ref_at, ref_precision, prefs, now, span_start=item.period_start)
+    start, time_spec = _series_start(
+        patch.when, ref_at, ref_precision, prefs, now, span_start=item.period_start, rule=rule
+    )
     dtstart = start.replace(tzinfo=None)
     try:  # "каждый день в 9 и 18" (iteration 4, §2): the rule names its times; the first one starts the series
         at = dtstart.time() if time_spec else dtstart.time().replace(minute=0)
@@ -1443,6 +1445,7 @@ def _series_start(
     now: datetime,
     *,
     span_start: date | None = None,
+    rule: str = "",
 ) -> tuple[datetime, str | None]:
     """Local aware start of a series edited in place, and the time spec it keeps ("HH:MM", slot name or None).
 
@@ -1451,15 +1454,17 @@ def _series_start(
     else the current occurrence (its weekday matters for a bare FREQ=WEEKLY), else today. A fuzzy span ("на этой
     неделе", "на днях": in ``when``, or the item's own with ``span_start``) names no day: its occurrence sits at the
     reminder (2) moment, so the series starts on the span's first day (today once it has begun) at
-    ``task_default_time``.
+    ``task_default_time``. A date in the text corrects only a start day the model gave, never names one itself: it
+    may be the series' end ("каждый понедельник до 17 декабря" with ``rule``'s UNTIL; ``timeresolve.series_when``).
     """
     tz = prefs.zone
     today = now.astimezone(tz).date()
     due, precision, first_day = None, "none", None
     if when is not None:
-        due, precision, _, _ = timeresolve.resolve_when(when, now, prefs)
+        when = timeresolve.series_when(when, rule, now, prefs)
+        due, precision, _, _ = timeresolve.resolve_when(when, now, prefs, text_first=False)
         if precision in _FUZZY:  # "каждый день со следующей недели"
-            due, first_day = None, timeresolve.when_period(when, now, prefs)[1] or today
+            due, first_day = None, timeresolve.when_period(when, now, prefs, text_first=False)[1] or today
     if ref_at is not None and ref_precision in _FUZZY:  # the item's own span
         first_day, ref_at = first_day or span_start or today, None
     ref_local = ref_at.astimezone(tz) if ref_at is not None else None

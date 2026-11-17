@@ -12,6 +12,7 @@ from dumpbot.ai.schemas import ExtractedItem, When
 from dumpbot.domain.prefs import Prefs
 from dumpbot.domain.timeresolve import (
     WARN_BAD_TIME,
+    WARN_PAST_DATE,
     effective_leads,
     period_bounds,
     plan_reminders,
@@ -617,3 +618,123 @@ def test_a_day_the_span_does_not_have_falls_back_to_the_day_alone() -> None:
     # d31 in November: no such date in the span -> the span is dropped and d31 resolves as usual
     kind = when_period(When(text="31-го", day="d31", period="2026-11"), NOV17, PREFS)[0]
     assert kind is None
+
+
+# --- text first: an explicit date in the phrase beats the model's day (timeresolve.text_date) -------------------
+
+
+def test_live_bug_d17_with_december_in_the_text_is_december_17() -> None:
+    # 2026-11-17: "17 декабря напомнить Владу …" came back as day d17 alone -> "сегодня 19:00"
+    res = resolve({"text": "17 декабря", "day": "d17", "role": "event"}, NOV17)
+    assert res.due_at is not None and res.due_at.astimezone(TZ).date() == D(2026, 12, 17)
+    due = resolve_when(When(text="17 декабря", day="d17"), NOV17, PREFS)[0]
+    assert due is not None and due.astimezone(TZ).date() == D(2026, 12, 17)
+
+
+def test_this_months_date_said_today_is_today() -> None:
+    due, precision, warnings, _ = resolve_when(When(text="17 ноября", day="d17"), NOV17, PREFS)
+    assert due is not None and due.astimezone(TZ).date() == D(2026, 11, 17)
+    assert (precision, warnings) == ("date", [])
+
+
+@pytest.mark.parametrize(
+    ("when", "due"),
+    [
+        (When(text="в четверг 17 декабря", day="TH"), L(2026, 12, 17, 10, 0)),
+        (When(text="17 декабря", day="+1"), L(2026, 12, 17, 10, 0)),
+        (When(text="17 декабря в 15:00", day="d17", time="15:00"), L(2026, 12, 17, 15, 0)),
+        (When(text="17 декабря 2027", day="d17"), L(2027, 12, 17, 10, 0)),
+        (When(text="17.12", day="d17", time="17:12"), L(2026, 12, 17, 10, 0)),  # the date misread as a clock time
+        (When(text="17.12 в 17:12", day="d17", time="17:12"), L(2026, 12, 17, 17, 12)),  # ... said as one
+        (When(text="17 декабря", day="2027-12-17"), L(2027, 12, 17, 10, 0)),  # the model's year is kept
+        (When(text="17 декабря", at="2026-11-17T15:00"), L(2026, 12, 17, 15, 0)),  # at on another day: its time
+        (When(text="17 декабря", in_min=60), L(2026, 12, 17, 10, 0)),
+        (When(text="17 ноября через 2 часа", in_min=120), L(2026, 11, 17, 15, 20)),  # lands on that date
+        (When(text="17 декабря", period="2026-12"), L(2026, 12, 17, 10, 0)),
+        (When(text="17 декабря", day="d17", role="deadline", period="2026-12"), L(2026, 12, 17, 10, 0)),
+    ],
+)
+def test_explicit_date_in_the_text_wins(when: When, due: datetime) -> None:
+    got = resolve_when(when, NOV17, PREFS)[0]
+    assert got == due.astimezone(UTC)
+    assert when_period(when, NOV17, PREFS) == (None, None, None)
+
+
+def test_text_without_an_explicit_date_leaves_the_day_alone() -> None:
+    due = resolve_when(When(text="17-го", day="d17"), NOV17, PREFS)[0]
+    assert due is not None and due.astimezone(TZ).date() == D(2026, 11, 17)
+    assert when_period(When(text="в декабре", period="2026-12"), NOV17, PREFS)[0] == "month"
+    # a range is left to the model's own day
+    due = resolve_when(When(text="с 10 по 17 декабря", day="12-10"), NOV17, PREFS)[0]
+    assert due is not None and due.astimezone(TZ).date() == D(2026, 12, 10)
+
+
+def test_series_start_is_not_read_from_the_text() -> None:
+    # "каждый понедельник до 17 декабря": the date ends the series, it does not start it
+    res = resolve(
+        {"text": "каждый понедельник до 17 декабря", "time": "10:00"},
+        NOV17,
+        rrule="FREQ=WEEKLY;BYDAY=MO;UNTIL=20261217T235959",
+    )
+    assert res.due_at == L(2026, 11, 23, 10, 0).astimezone(UTC)
+
+
+@pytest.mark.parametrize(
+    ("when", "due"),
+    [
+        # a dotted pair the model read as a clock time: its reading stands (review: "завтра 9.10" -> 9 October)
+        (When(text="завтра 9.10", day="+1", time="09:10"), L(2026, 11, 18, 9, 10)),
+        (When(text="завтра 9.05", day="+1", time="09:05"), L(2026, 11, 18, 9, 5)),
+        (When(text="завтра 10.11", day="+1", time="10:11"), L(2026, 11, 18, 10, 11)),
+        (When(text="в пятницу 8.10", day="FR", time="08:10"), L(2026, 11, 20, 8, 10)),
+        (When(text="в субботу 9.05", day="SA", time="09:05"), L(2026, 11, 21, 9, 5)),
+        (When(text="сегодня 14.05", day="+0", time="14:05"), L(2026, 11, 17, 14, 5)),
+        (When(text="9.05", day="2026-11-18", time="09:05"), L(2026, 11, 18, 9, 5)),  # "🕒 Время" -> "9.05"
+        (When(text="встреча 10.10", time="10:10"), L(2026, 11, 18, 10, 10)),
+        (When(text="17.12", time="17:12"), L(2026, 11, 17, 17, 12)),
+        # a fraction is no date
+        (When(text="через 1/2 часа", in_min=30), L(2026, 11, 17, 13, 50)),
+        # "к 17.12" / "до 17.12" read as "d17": the model says it is a date too -> 17 December, not today
+        (When(text="к 17.12", day="d17", role="deadline"), L(2026, 12, 17, 10, 0)),
+        (When(text="до 17.12", day="d17", role="deadline"), L(2026, 12, 17, 10, 0)),
+        # "накануне 17 декабря": the model's day before stands
+        (When(text="накануне 17 декабря", day="12-16"), L(2026, 12, 16, 10, 0)),
+        (When(text="в выходные перед 17 декабря", day="12-12"), L(2026, 12, 12, 10, 0)),
+    ],
+)
+def test_an_ambiguous_dotted_pair_keeps_the_models_reading(when: When, due: datetime) -> None:
+    assert resolve_when(when, NOV17, PREFS)[0] == due.astimezone(UTC)
+
+
+def test_march_abbreviation() -> None:
+    due = resolve_when(When(text="встреча 8 мар", day="d8"), L(2026, 1, 5, 10, 0), PREFS)[0]
+    assert due == L(2026, 3, 8, 10, 0).astimezone(UTC)
+
+
+def test_a_date_of_this_year_just_past_asks_before_a_year_on() -> None:
+    # "17 ноября в 15:00" said at 20:00 on the 17th: 17 November 2027 — but probably a slip, so it asks
+    due, _, warnings, confirm = resolve_when(
+        When(text="17 ноября в 15:00", day="+0", time="15:00"), L(2026, 11, 17, 20, 0), PREFS
+    )
+    assert due == L(2027, 11, 17, 15, 0).astimezone(UTC)
+    assert (warnings, confirm) == ([WARN_PAST_DATE], True)
+    # the nearest next one, months ahead, or a year said, is no question
+    assert resolve_when(When(text="5 января", day="d5"), NOV17, PREFS)[2:] == ([], False)
+    assert resolve_when(When(text="17 декабря 2027", day="d17"), NOV17, PREFS)[2:] == ([], False)
+
+
+@pytest.mark.parametrize(
+    ("text", "day", "confirm"), [("в пятницу 17 декабря", "FR", True), ("в четверг 17 декабря", "TH", False)]
+)
+def test_a_weekday_the_date_does_not_fall_on_asks(text: str, day: str, confirm: bool) -> None:
+    due, _, _, asked = resolve_when(When(text=text, day=day), NOV17, PREFS)
+    assert due == L(2026, 12, 17, 10, 0).astimezone(UTC)  # 17 December 2026 is a Thursday
+    assert asked is confirm
+
+
+def test_a_series_start_the_model_read_as_d17_comes_from_the_text() -> None:
+    # "с 17 декабря по понедельникам" read as d17: the first Monday from 17 December, not 23 November
+    res = resolve({"text": "с 17 декабря по понедельникам", "day": "d17"}, NOV17, rrule="FREQ=WEEKLY;BYDAY=MO")
+    assert res.due_at is not None and res.due_at.astimezone(TZ).date() == D(2026, 12, 21)
+    res = resolve({"text": "каждое 17 декабря", "day": "d17"}, NOV17, rrule="FREQ=YEARLY")
+    assert res.due_at is not None and res.due_at.astimezone(TZ).date() == D(2026, 12, 17)

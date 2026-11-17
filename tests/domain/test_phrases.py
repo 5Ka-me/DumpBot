@@ -237,10 +237,17 @@ def test_quick_edit_actions(text, action):
         "на 3 дня",  # a number of days, not 15:00
         "перенеси на 2 дня",
         "на 2 ночи",
-        "на 20.11",  # a date (day.month), not 20:11
+        "на 20.11",  # a date (day.month) or 20:11? left to the AI
         "перенеси на 15.12",
         "на 1.12",
         "на 10.10",
+        "9.05",  # 09:05 or 9 May?
+        "10.10",
+        "17.12",
+        "в субботу 9.05",
+        "в 17.12",  # after "в" a dotted pair is a time question (17:12?), not a date
+        "к 10.12",
+        "17 декабря 2027 года и в 15",
         "перенеси на час",  # +1 h or 13:00?
     ],
 )
@@ -267,3 +274,34 @@ def test_snooze_minutes(text, minutes):
 @pytest.mark.parametrize("text", ["на час", "через 5 минут позвонить маме", "5", "на вечер", "минута", ""])
 def test_not_a_snooze(text):
     assert snooze_minutes(text) is None
+
+
+# --- quick edits: a calendar date (dates.explicit_date) ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "when"),
+    [
+        ("17 декабря", {"day": "12-17"}),
+        ("на 17 декабря", {"day": "12-17"}),
+        ("перенеси на 17-го декабря", {"day": "12-17"}),
+        ("в четверг 17 декабря", {"day": "12-17"}),
+        ("17 дек.", {"day": "12-17"}),
+        ("17 декабря 2027", {"day": "2027-12-17"}),
+        ("17 декабря в 15:00", {"day": "12-17", "time": "15:00"}),
+        ("17 декабря утром", {"day": "12-17", "time": "morning"}),
+        ("25.12", {"day": "12-25"}),  # 25 is no hour
+        ("на 25.12", {"day": "12-25"}),
+        ("17.12.2026", {"day": "2026-12-17"}),
+        ("17.12.2026 вечером", {"day": "2026-12-17", "time": "evening"}),
+    ],
+)
+def test_quick_edit_reads_a_calendar_date(text, when):
+    edit = quick_edit(text)
+    assert edit is not None and edit.action == "update"
+    assert {k: v for k, v in edit.when.items() if k != "text"} == when
+
+
+@pytest.mark.parametrize("text", ["17 декабря напомнить Владу", "17 декабря в 8", "17-го", "в декабре", "17 марок"])
+def test_quick_edit_date_with_anything_else_is_left_to_the_ai(text):
+    assert quick_edit(text) is None
