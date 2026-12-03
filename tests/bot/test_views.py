@@ -71,14 +71,14 @@ def test_short_url():
 
 
 def test_item_card_purchase_with_reminder(prefs, now, at, make_item, make_occ, make_reminder, check_view, buttons):
-    item = make_item(kind="purchase", tags=["электроника", "sony"])
+    item = make_item(kind="reminder", tags=["электроника", "sony"])
     occ = make_occ(at(2026, 10, 6, 15, 0))
     text, kb = check_view(views.item_card(item, occ, [make_reminder(occ)], prefs, now))
     # The item's time is its notification time (2026-10-07): one line, no "напомню в 14:55".
     assert lines(text) == [
-        "🛒 <b>Купить наушники</b>",
+        "📌 <b>Купить наушники</b>",
         "🔔 сегодня 15:00",
-        "🏷 Покупка · #электроника #sony",
+        "🏷 Напоминание · #электроника #sony",
     ]
     # no [✅ Готово] on the "saved" card: it is on reminders and in the edit menu
     assert buttons(kb) == [
@@ -100,8 +100,8 @@ def test_item_card_several_notification_times(prefs, now, at, make_item, make_oc
     # "за день и за час до встречи в пн 10:00": the day before (Sun 10:00), then the item's time Mon 09:00.
     occ = make_occ(at(2026, 10, 12, 9, 0), precision="exact")
     rems = [make_reminder(occ, 23 * 60), make_reminder(occ, 0, id=2)]
-    text, _ = check_view(views.item_card(make_item(kind="event"), occ, rems, prefs, now))
-    assert lines(text)[:2] == ["📅 <b>Купить наушники</b>", "🔔 вс 11 окт 10:00, пн 12 окт 09:00"]
+    text, _ = check_view(views.item_card(make_item(kind="reminder"), occ, rems, prefs, now))
+    assert lines(text)[:2] == ["📌 <b>Купить наушники</b>", "🔔 вс 11 окт 10:00, пн 12 окт 09:00"]
 
 
 @pytest.mark.parametrize(
@@ -118,9 +118,9 @@ def test_item_card_groups_notification_times_by_day(
 ):
     occ = make_occ(at(2026, 10, *fires[-1]), precision="exact")
     rems = [make_reminder(occ, 0, id=i, fire_at=at(2026, 10, *f)) for i, f in enumerate(fires, start=1)]
-    text, _ = views.item_card(make_item(kind="event"), occ, rems, prefs, now)
+    text, _ = views.item_card(make_item(kind="reminder"), occ, rems, prefs, now)
     assert lines(text)[1] == expected
-    assert views.time_text(make_item(kind="event"), occ, rems, prefs, now) == expected
+    assert views.time_text(make_item(kind="reminder"), occ, rems, prefs, now) == expected
 
 
 def test_deadline_notifications_on_one_day_are_grouped_too(prefs, now, at, make_item, make_occ, make_reminder):
@@ -195,8 +195,8 @@ def test_item_card_recurring(prefs, now, at, make_item, make_occ, make_reminder,
 
 def test_item_card_done(prefs, now, at, make_item, make_occ, check_view, buttons):
     occ = make_occ(at(2026, 10, 6, 13, 0), status="done")
-    text, kb = check_view(views.item_card(make_item(kind="purchase"), occ, [], prefs, now))
-    assert lines(text)[:3] == ["🛒 <b>Купить наушники</b>", "⏰ сегодня 13:00", "✅ сделано"]
+    text, kb = check_view(views.item_card(make_item(kind="reminder"), occ, [], prefs, now))
+    assert lines(text)[:3] == ["📌 <b>Купить наушники</b>", "⏰ сегодня 13:00", "✅ сделано"]
     flat = buttons(kb)
     assert flat[0] == ("↩️ Не сделано", "o:undone:10")
     assert all(text != "✅ Готово" for text, _ in flat)
@@ -328,7 +328,9 @@ def test_kind_menu(make_item, check_view, buttons):
     _, kb = check_view(views.kind_menu(make_item(id=BIG, kind="idea")))
     flat = buttons(kb)
     assert [cb for _, cb in flat[:-1]] == [KindCb(id=BIG, k=k).pack() for k in KINDS]
-    assert flat[2] == ("✓ 💡 Идея", f"k:{BIG}:idea")
+    assert len(flat) - 1 == 7  # one "reminder" kind instead of task / event / purchase
+    assert flat[0] == ("📌 Напоминание", f"k:{BIG}:reminder")
+    assert flat[1] == ("✓ 💡 Идея", f"k:{BIG}:idea")
     assert flat[-1] == ("← Назад", f"i:back:{BIG}")
 
 
@@ -573,7 +575,7 @@ def test_reminder_snoozed(prefs, now, make_item, make_occ, make_reminder, check_
 
 def test_rows_list_russian_dates(prefs, now, at, make_row, check_view):
     rows = [
-        make_row(kind="purchase", title="Купить наушники", due_at=at(2026, 10, 6, 13, 0), occ_status="open"),
+        make_row(kind="reminder", title="Купить наушники", due_at=at(2026, 10, 6, 13, 0), occ_status="open"),
         make_row(title="Сдать отчёт", due_at=at(2026, 10, 7, 9, 0), occ_status="done", status="done"),
         make_row(title="Планёрка", due_at=at(2026, 10, 9, 15, 0), rrule="FREQ=WEEKLY;BYDAY=FR"),
         make_row(title="Вчерашнее", due_at=at(2026, 10, 5, 18, 0)),
@@ -584,7 +586,7 @@ def test_rows_list_russian_dates(prefs, now, at, make_row, check_view):
     assert kb is None
     assert lines(text) == [
         "<b>📋 Задачи &lt;все&gt;</b>",
-        "• сегодня 13:00 · 🛒 Купить наушники",
+        "• сегодня 13:00 · 📌 Купить наушники",
         "• завтра 09:00 · 📌 <s>Сдать отчёт</s>",
         "• пт 9 окт 15:00 · 📌 Планёрка 🔁",
         "• вчера 18:00 · 📌 Вчерашнее",
@@ -649,7 +651,7 @@ def test_morning_digest(prefs, at, make_row, check_view, buttons):
             make_row(
                 item_id=2,
                 occurrence_id=12,
-                kind="purchase",
+                kind="reminder",
                 title="Купить <хлеб>",
                 due_at=at(2026, 10, 9, 19, 0),
                 rrule="FREQ=DAILY",
@@ -663,7 +665,7 @@ def test_morning_digest(prefs, at, make_row, check_view, buttons):
         "☀️ <b>Доброе утро!</b> План на сегодня, пт 9 окт",
         "",
         "1. 09:30 · 📌 Позвонить маме",
-        "2. 19:00 · 🛒 Купить &lt;хлеб&gt; 🔁",
+        "2. 19:00 · 📌 Купить &lt;хлеб&gt; 🔁",
         "",
         "⚠️ <b>Просрочено</b>",
         "3. вчера 19:00 · 📌 Сдать отчёт",
@@ -690,7 +692,7 @@ def test_morning_digest_only_overdue(prefs, at, make_row, check_view):
 def test_evening_digest(prefs, at, make_row, check_view, buttons):
     now = at(2026, 10, 9, 21, 0)
     agenda = _agenda(
-        done=[make_row(title="Купить наушники", kind="purchase", occ_status="done", due_at=at(2026, 10, 9, 13, 0))],
+        done=[make_row(title="Купить наушники", kind="reminder", occ_status="done", due_at=at(2026, 10, 9, 13, 0))],
         open=[make_row(item_id=2, occurrence_id=22, title="Позвонить маме", due_at=at(2026, 10, 9, 19, 0))],
         overdue=[make_row(item_id=3, occurrence_id=23, title="Сдать отчёт", due_at=at(2026, 10, 7, 19, 0))],
     )
@@ -700,7 +702,7 @@ def test_evening_digest(prefs, at, make_row, check_view, buttons):
         "Сделано 1 из 2",
         "",
         "<b>Сделано</b>",
-        "✅ 🛒 <s>Купить наушники</s>",
+        "✅ 📌 <s>Купить наушники</s>",
         "",
         "<b>Не сделано</b>",
         "1. ⬜ 19:00 · 📌 Позвонить маме",
@@ -827,7 +829,7 @@ def test_today_list_without_open_lines_has_no_buttons(prefs, at, make_row, check
 def test_tasks_list_at_most_20_buttons_5_a_row(prefs, now, make_row, check_view, buttons):
     rows = [make_row(item_id=100 + i, occurrence_id=None, title=f"Задача {i}") for i in range(25)]
     text, kb = check_view(views.tasks_list(rows, prefs, now))
-    assert lines(text)[:3] == ["<b>📋 Открытые задачи</b>", "1. 📌 Задача 0", "2. 📌 Задача 1"]
+    assert lines(text)[:3] == ["<b>📋 Открытые напоминания</b>", "1. 📌 Задача 0", "2. 📌 Задача 1"]
     assert "20. 📌 Задача 19" in lines(text) and "• 📌 Задача 20" in lines(text)
     assert lines(text)[-1] == views.TASKS_MORE_HINT
     assert [len(row) for row in kb.inline_keyboard] == [5, 5, 5, 5]
@@ -836,7 +838,8 @@ def test_tasks_list_at_most_20_buttons_5_a_row(prefs, now, make_row, check_view,
 
 
 def test_tasks_list_empty(prefs, now, check_view):
-    assert check_view(views.tasks_list([], prefs, now)) == ("<b>📋 Открытые задачи</b>\nОткрытых задач нет 🎉", None)
+    expected = "<b>📋 Открытые напоминания</b>\nОткрытых напоминаний нет 🎉"
+    assert check_view(views.tasks_list([], prefs, now)) == (expected, None)
 
 
 def test_list_buttons_fit_64_bytes_with_huge_ids(prefs, at, make_row, check_view):
@@ -1002,6 +1005,9 @@ def test_help_text_lists_all_commands(check_view):
     assert "⏰ 30 мин или час" in text and "☀️ утром" in text  # 2026-11
     assert "📅 выбрать день" in text and "💤 когда-нибудь" in text  # iteration 4, §3
     assert "«каждый день в 9 и 18»" in text and "«⏹ Хватит повторять»" in text  # §2
+    # one "reminder" kind (no задача / событие / покупка apart): /reminders is an alias of /tasks
+    assert "\n/tasks (/reminders) — напоминания\n" in text and "\n/recurring — повторы\n" in text
+    assert "«это напоминание, на вечер»" in text
 
 
 # --- settings ----------------------------------------------------------------------------------------------------
@@ -1020,7 +1026,7 @@ def test_settings_menu_shows_all_values(check_view, buttons):
     text, kb = check_view(views.settings_menu(prefs))
     for expected in (
         "Часовой пояс: Europe/Berlin",
-        "Задача без времени: 18:00",
+        "Напоминание без времени: 18:00",
         "обед 12:30",
         "Тихие часы: 23:00–08:00 (выкл)",
         "утро 09:00 (вкл), вечер 21:00 (выкл)",
@@ -1030,6 +1036,7 @@ def test_settings_menu_shows_all_values(check_view, buttons):
     ):
         assert expected in text
     assert "Напоминать" not in text  # no default lead (2026-10-07)
+    assert ("📌 Без времени", "s:ask:task_default_time") in buttons(kb)
     assert [cb for _, cb in buttons(kb)] == [
         "s:menu:tz",
         "s:ask:task_default_time",
@@ -1178,7 +1185,7 @@ def test_every_emitted_set_callback_is_documented(buttons):
 
 
 def test_all_builders_with_huge_ids(prefs, now, make_item, make_occ, make_reminder, make_row, check_view):
-    item = make_item(id=BIG, kind="event", rrule="FREQ=DAILY", rec_active=True, lead_minutes=[1440, 5])
+    item = make_item(id=BIG, kind="reminder", rrule="FREQ=DAILY", rec_active=True, lead_minutes=[1440, 5])
     occ = make_occ(now + timedelta(hours=1), id=BIG, item_id=BIG)
     rem = make_reminder(occ, 5, id=BIG)
     row = make_row(item_id=BIG, occurrence_id=BIG, due_at=now)

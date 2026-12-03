@@ -36,7 +36,7 @@ import {
 export const TZ = "Europe/Warsaw";
 const MIN = 60_000;
 const DAY = 86_400_000;
-const ACTIONABLE = new Set<Kind>(["task", "event", "purchase"]);
+const ACTIONABLE = new Set<Kind>(["reminder"]);
 
 export interface MockImage {
   w: number;
@@ -354,7 +354,7 @@ export class MockDb {
     const steps = this.steps(item.id);
     const parent = item.parent !== null ? this.get(item.parent) : undefined;
     const related = [...this.items.values()].filter((i) => i.status !== "deleted" && (item.related.includes(i.id) || i.related.includes(item.id)));
-    const canSplit = item.kind === "task" && item.status === "open" && !item.recActive && item.parent === null && steps.length === 0;
+    const canSplit = item.kind === "reminder" && item.status === "open" && !item.recActive && item.parent === null && steps.length === 0;
     return {
       id: item.id,
       kind: item.kind,
@@ -506,12 +506,12 @@ function seed(db: MockDb, now: number): void {
   const day = (n: number) => addDays(today, n);
   const ago = (days: number, hours = 0) => now - days * DAY - hours * 3_600_000;
 
-  db.add({ id: 1, kind: "task", title: "Позвонить в банк", tags: ["финансы"], due: at(today, "15:00"), precision: "exact", created: ago(1, 3) }, now);
+  db.add({ id: 1, kind: "reminder", title: "Позвонить в банк", tags: ["финансы"], due: at(today, "15:00"), precision: "exact", created: ago(1, 3) }, now);
   // "напомни за час и за 15 минут": notified at 09:30 and 10:15 (the item's time), the 10:30 itself is in the title
   db.add(
     {
       id: 2,
-      kind: "event",
+      kind: "reminder",
       title: "Стоматолог (10:30)",
       details: "Кабинет 12, взять полис",
       due: at(day(1), "10:15"),
@@ -524,7 +524,7 @@ function seed(db: MockDb, now: number): void {
   db.add(
     {
       id: 3,
-      kind: "purchase",
+      kind: "reminder",
       title: "Купить наушники Sony",
       tags: ["покупки"],
       due: at(today, "19:00"),
@@ -537,10 +537,10 @@ function seed(db: MockDb, now: number): void {
     now,
   );
   const move = periodOf("this_week", today, 2);
-  db.add({ id: 4, kind: "task", title: "Переезд", tags: ["дом"], period: move.period, due: move.due, precision: move.precision, created: ago(2) }, now);
-  db.add({ id: 5, kind: "task", title: "Упаковать вещи", parent: 4, position: 1, created: ago(2) }, now);
-  db.add({ id: 6, kind: "task", title: "Заказать машину", parent: 4, position: 2, status: "done", doneAt: ago(1), created: ago(2) }, now);
-  db.add({ id: 7, kind: "task", title: "Отдать ключи хозяйке", parent: 4, position: 3, due: at(day(2), "15:00"), precision: "exact", created: ago(2) }, now);
+  db.add({ id: 4, kind: "reminder", title: "Переезд", tags: ["дом"], period: move.period, due: move.due, precision: move.precision, created: ago(2) }, now);
+  db.add({ id: 5, kind: "reminder", title: "Упаковать вещи", parent: 4, position: 1, created: ago(2) }, now);
+  db.add({ id: 6, kind: "reminder", title: "Заказать машину", parent: 4, position: 2, status: "done", doneAt: ago(1), created: ago(2) }, now);
+  db.add({ id: 7, kind: "reminder", title: "Отдать ключи хозяйке", parent: 4, position: 3, due: at(day(2), "15:00"), precision: "exact", created: ago(2) }, now);
   db.add({ id: 8, kind: "idea", title: "Приложение для учёта прочитанных книг", details: "Сканировать ISBN камерой, заметки к главам", tags: ["идеи"], created: ago(3, 5) }, now);
   db.add({ id: 9, kind: "note", title: "Размер обуви Пети — 34", tags: ["семья"], created: ago(12) }, now);
   db.add(
@@ -568,11 +568,11 @@ function seed(db: MockDb, now: number): void {
     now,
   );
   db.add({ id: 12, kind: "quote", title: "«Лучшее — враг хорошего»", details: "Вольтер", created: ago(6) }, now);
-  db.add({ id: 13, kind: "task", title: "Оплатить интернет", tags: ["финансы"], due: at(day(-1), "19:00"), precision: "default", created: ago(4) }, now);
+  db.add({ id: 13, kind: "reminder", title: "Оплатить интернет", tags: ["финансы"], due: at(day(-1), "19:00"), precision: "default", created: ago(4) }, now);
   db.add(
     {
       id: 14,
-      kind: "task",
+      kind: "reminder",
       title: "Вынести мусор",
       rrule: "FREQ=WEEKLY;BYDAY=MO",
       recActive: true,
@@ -583,9 +583,9 @@ function seed(db: MockDb, now: number): void {
     },
     now,
   );
-  db.add({ id: 15, kind: "task", title: "Выучить испанский", someday: true, created: ago(20) }, now);
+  db.add({ id: 15, kind: "reminder", title: "Выучить испанский", someday: true, created: ago(20) }, now);
   db.add(
-    { id: 16, kind: "task", title: "Забрать посылку", due: at(today, "12:00"), precision: "exact", occStatus: "done", occDoneAt: now - 3_600_000, status: "done", doneAt: now - 3_600_000, created: ago(2) },
+    { id: 16, kind: "reminder", title: "Забрать посылку", due: at(today, "12:00"), precision: "exact", occStatus: "done", occDoneAt: now - 3_600_000, status: "done", doneAt: now - 3_600_000, created: ago(2) },
     now,
   );
   db.add(
@@ -604,10 +604,10 @@ function seed(db: MockDb, now: number): void {
     now,
   );
   const tires = periodOf(`${addDays(today, 31).slice(0, 7)}`, today, 2);
-  db.add({ id: 18, kind: "task", title: "Поменять шины", tags: ["машина"], period: tires.period, due: tires.due, precision: tires.precision, created: ago(7) }, now);
+  db.add({ id: 18, kind: "reminder", title: "Поменять шины", tags: ["машина"], period: tires.period, due: tires.due, precision: tires.precision, created: ago(7) }, now);
   db.add({ id: 19, kind: "note", title: "Старая заметка", status: "deleted", deletedAt: ago(1), created: ago(40) }, now);
-  db.add({ id: 20, kind: "purchase", title: "Наушники для бега", status: "done", doneAt: ago(60), created: ago(70) }, now);
-  db.add({ id: 21, kind: "task", title: "Сдать отчёт", role: "deadline", due: at(day(3), "10:00"), precision: "date", needsConfirm: true, created: ago(0, 5) }, now);
+  db.add({ id: 20, kind: "reminder", title: "Наушники для бега", status: "done", doneAt: ago(60), created: ago(70) }, now);
+  db.add({ id: 21, kind: "reminder", title: "Сдать отчёт", role: "deadline", due: at(day(3), "10:00"), precision: "date", needsConfirm: true, created: ago(0, 5) }, now);
   for (let n = 1; n <= 45; n++) {
     db.add({ kind: n % 3 ? "note" : "idea", title: `Заметка из архива №${n}`, details: "Старая запись, чтобы было что листать.", created: ago(14 + n * 3) }, now);
   }

@@ -135,7 +135,7 @@ def make_item() -> Callable[..., Item]:
     def build(**kw: Any) -> Item:
         values: dict[str, Any] = {
             "id": 1,
-            "kind": "task",
+            "kind": "reminder",
             "title": "Купить наушники",
             "details": None,
             "tags": [],
@@ -186,7 +186,7 @@ def make_row(now: datetime) -> Callable[..., Row]:
     def build(**kw: Any) -> Row:
         values: dict[str, Any] = {
             "item_id": 1,
-            "kind": "task",
+            "kind": "reminder",
             "title": "Задача",
             "tags": [],
             "status": "open",

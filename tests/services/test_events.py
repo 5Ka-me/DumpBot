@@ -65,7 +65,7 @@ async def test_the_source_of_a_press_is_the_purpose_of_its_message(sessionmaker)
 
 async def test_an_occurrence_names_its_item(sessionmaker) -> None:
     async with sessionmaker() as s:
-        item = Item(kind="task", title="Купить хлеб")
+        item = Item(kind="reminder", title="Купить хлеб")
         s.add(item)
         await s.flush()
         occ = Occurrence(item_id=item.id, due_at=T0, precision="exact")

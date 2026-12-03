@@ -53,6 +53,12 @@ PURPOSE_EDITED: Final = "edited"
 PURPOSE_HEARD: Final = "heard"
 # "🎤 Не разобрал голосовое…" [🔁 Ещё раз] (iteration 4, §1): nothing was saved (raw_message_id = the voice note).
 PURPOSE_UNHEARD: Final = "unheard"
+# German exercises (docs/features/german.md §2): a reply to an exercise is its answer; a reply to a verdict or the
+# free practice answer is a message of the German mode; a reply to the times prompt sets the times.
+PURPOSE_DE_TASK: Final = "de_task"
+PURPOSE_DE_REPLY: Final = "de_reply"
+PURPOSE_DE_TIMES: Final = "de_times"
+PURPOSE_DE_MENU: Final = "de_menu"
 
 _NOT_MODIFIED: Final = "message is not modified"
 _CANT_EDIT: Final[tuple[str, ...]] = (

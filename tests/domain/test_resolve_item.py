@@ -28,7 +28,7 @@ def L(*args: int) -> datetime:
     return datetime(*args, tzinfo=TZ)
 
 
-def item(kind: str = "task", *, when: dict | None = None, **kw: object) -> ExtractedItem:
+def item(kind: str = "reminder", *, when: dict | None = None, **kw: object) -> ExtractedItem:
     return ExtractedItem(kind=kind, title="Тест", when=When(**when) if when is not None else None, **kw)
 
 
@@ -40,8 +40,9 @@ def test_dto_reexports():
 # --- no when ----------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("kind", ["task", "event", "purchase"])
+@pytest.mark.parametrize("kind", ["reminder", "task", "event", "purchase"])  # the kinds before 0009 read as reminder
 def test_actionable_without_time_gets_default(kind: str, now: datetime, prefs: Prefs):
+    assert item(kind).kind == "reminder"
     res = resolve_item(item(kind), now, prefs, source="text")
     assert res.due_at == L(2026, 10, 6, 19, 0)
     assert res.precision == "default"
@@ -93,7 +94,7 @@ def test_when_with_only_text_counts_as_no_time(now: datetime, prefs: Prefs):
 
 
 def test_exact_event_notifies_at_its_time(now: datetime, prefs: Prefs):
-    res = resolve_item(item("event", when={"day": "FR", "time": "15:00"}), now, prefs, source="text")
+    res = resolve_item(item(when={"day": "FR", "time": "15:00"}), now, prefs, source="text")
     assert res.due_at == L(2026, 10, 9, 15, 0)
     assert res.precision == "exact"
     assert res.reminders == (ReminderPlan(fire_at=L(2026, 10, 9, 15, 0), lead_minutes=0, auto=False),)
@@ -106,19 +107,19 @@ def test_no_default_lead_anywhere(now: datetime):
     # A stored "lead_minutes" from before 2026-10-07 is ignored: "в обед" notifies at 13:00, not 12:55.
     prefs = Prefs.from_stored({"tz": "Europe/Warsaw", "lead_minutes": 5})
     for when in ({"time": "lunch"}, {"time": "15:00"}, {"day": "FR", "time": "09:30"}, {"at": "2026-10-23T23:30"}):
-        res = resolve_item(item("event", when=when), now, prefs, source="text")
+        res = resolve_item(item(when=when), now, prefs, source="text")
         assert [r.fire_at for r in res.reminders] == [res.due_at], when
 
 
 def test_slot_notifies_at_the_slot(now: datetime, prefs: Prefs):
-    res = resolve_item(item("purchase", when={"text": "в обед", "time": "lunch"}), now, prefs, source="text")
+    res = resolve_item(item(when={"text": "в обед", "time": "lunch"}), now, prefs, source="text")
     assert res.due_at == L(2026, 10, 7, 13, 0)
     assert res.reminders == (ReminderPlan(fire_at=L(2026, 10, 7, 13, 0), lead_minutes=0, auto=False),)
 
 
 def test_explicit_lead_moves_the_due(now: datetime, prefs: Prefs):
     # "напомни за 30 минут до встречи в 15": the item's time is 14:30, 15:00 is the stated time (for the title).
-    res = resolve_item(item("event", when={"time": "15:00"}, lead=[30]), now, prefs, source="text")
+    res = resolve_item(item(when={"time": "15:00"}, lead=[30]), now, prefs, source="text")
     assert (res.due_at, res.precision, res.leads, res.stated_at) == (
         L(2026, 10, 6, 14, 30),
         "exact",
@@ -131,7 +132,7 @@ def test_explicit_lead_moves_the_due(now: datetime, prefs: Prefs):
 def test_several_leads_give_several_notifications(now: datetime, prefs: Prefs):
     # "за день и за час до встречи в пт 15": the item's time is the last notification (Fri 14:00), on the day of
     # the meeting; the day before notifies earlier, like a deadline's evening before.
-    res = resolve_item(item("event", when={"day": "FR", "time": "15:00"}, lead=[1440, 60]), now, prefs, source="text")
+    res = resolve_item(item(when={"day": "FR", "time": "15:00"}, lead=[1440, 60]), now, prefs, source="text")
     assert (res.due_at, res.leads, res.stated_at) == (L(2026, 10, 9, 14, 0), (1440, 60), L(2026, 10, 9, 15, 0))
     assert [(r.fire_at, r.lead_minutes) for r in res.reminders] == [
         (L(2026, 10, 8, 15, 0), 23 * 60),
@@ -142,14 +143,14 @@ def test_several_leads_give_several_notifications(now: datetime, prefs: Prefs):
 def test_a_lead_moment_already_past_is_dropped(prefs: Prefs):
     # Said on Thu at 16:00: "за день и за час до встречи завтра в 15" — only "за час" is left.
     now = L(2026, 10, 8, 16, 0)
-    res = resolve_item(item("event", when={"day": "+1", "time": "15:00"}, lead=[1440, 60]), now, prefs, source="text")
+    res = resolve_item(item(when={"day": "+1", "time": "15:00"}, lead=[1440, 60]), now, prefs, source="text")
     assert (res.due_at, res.leads) == (L(2026, 10, 9, 14, 0), (60,))
     assert [r.fire_at for r in res.reminders] == [L(2026, 10, 9, 14, 0)]
 
 
 def test_every_lead_moment_past_notifies_at_the_stated_time(prefs: Prefs):
     now = L(2026, 10, 6, 14, 45)
-    res = resolve_item(item("event", when={"time": "15:00"}, lead=[30]), now, prefs, source="text")
+    res = resolve_item(item(when={"time": "15:00"}, lead=[30]), now, prefs, source="text")
     assert (res.due_at, res.leads, res.stated_at) == (L(2026, 10, 6, 15, 0), None, None)
 
 
@@ -166,7 +167,7 @@ def test_relative(now: datetime, prefs: Prefs):
 
 
 def test_relative_with_stated_lead(now: datetime, prefs: Prefs):
-    it = item("event", when={"text": "через 2 часа", "in_min": 120}, lead=[30])  # "…созвон, напомни за 30 минут"
+    it = item(when={"text": "через 2 часа", "in_min": 120}, lead=[30])  # "…созвон, напомни за 30 минут"
     res = resolve_item(it, now, prefs, source="text")
     assert (res.due_at, res.leads) == (L(2026, 10, 6, 15, 35), (30,))
     assert res.reminders == (ReminderPlan(fire_at=L(2026, 10, 6, 15, 35), lead_minutes=0, auto=False),)
@@ -194,13 +195,13 @@ def test_today_without_time_late_at_night_is_reminded_after_quiet_hours(prefs: P
 
 
 def test_date_precision_honours_whole_day_lead(now: datetime, prefs: Prefs):
-    res = resolve_item(item("event", when={"day": "10-12"}, lead=[1440]), now, prefs, source="text")
+    res = resolve_item(item(when={"day": "10-12"}, lead=[1440]), now, prefs, source="text")
     assert (res.due_at, res.stated_at) == (L(2026, 10, 11, 10, 0), L(2026, 10, 12, 10, 0))
     assert res.reminders == (ReminderPlan(fire_at=L(2026, 10, 11, 10, 0), lead_minutes=0, auto=True),)
 
 
 def test_date_precision_ignores_minute_leads(now: datetime, prefs: Prefs):
-    res = resolve_item(item("event", when={"day": "10-12"}, lead=[30]), now, prefs, source="text")
+    res = resolve_item(item(when={"day": "10-12"}, lead=[30]), now, prefs, source="text")
     assert (res.due_at, res.leads) == (L(2026, 10, 12, 10, 0), None)
 
 
@@ -211,7 +212,7 @@ def test_non_actionable_with_time_gets_reminder(now: datetime, prefs: Prefs):
 
 
 def test_explicit_time_in_quiet_hours_is_not_shifted(now: datetime, prefs: Prefs):
-    res = resolve_item(item("event", when={"time": "23:30"}), now, prefs, source="text")
+    res = resolve_item(item(when={"time": "23:30"}), now, prefs, source="text")
     assert res.reminders == (ReminderPlan(fire_at=L(2026, 10, 6, 23, 30), lead_minutes=0, auto=False),)
 
 
@@ -231,14 +232,14 @@ def test_past_date_has_no_reminders(now: datetime, prefs: Prefs):
 
 
 def test_fallback_at(now: datetime, prefs: Prefs):
-    res = resolve_item(item("event", when={"at": "2026-11-27"}), now, prefs, source="text")
+    res = resolve_item(item(when={"at": "2026-11-27"}), now, prefs, source="text")
     assert (res.due_at, res.precision, res.needs_confirm) == (L(2026, 11, 27, 10, 0), "fallback", True)
     assert res.reminders == (ReminderPlan(fire_at=L(2026, 11, 27, 10, 0), lead_minutes=0, auto=True),)
 
 
 def test_at_with_time_ignores_quiet_hours(now: datetime, prefs: Prefs):
     # "через две недели в пятницу в 23:30 поезд": an explicit time, sent as usual even in quiet hours.
-    res = resolve_item(item("event", when={"at": "2026-10-23T23:30"}), now, prefs, source="text")
+    res = resolve_item(item(when={"at": "2026-10-23T23:30"}), now, prefs, source="text")
     assert (res.due_at, res.precision, res.needs_confirm) == (L(2026, 10, 23, 23, 30), "exact", True)
     assert res.reminders == (ReminderPlan(fire_at=L(2026, 10, 23, 23, 30), lead_minutes=0, auto=False),)
 
@@ -267,7 +268,7 @@ def test_low_confidence_needs_confirm(now: datetime, prefs: Prefs):
 
 @pytest.mark.parametrize(("source", "confirm"), [("photo", True), ("forward", True), ("text", False), ("voice", False)])
 def test_photo_and_forward_with_time_need_confirm(source: str, confirm: bool, now: datetime, prefs: Prefs):
-    res = resolve_item(item("event", when={"day": "FR", "time": "15:00"}), now, prefs, source=source)
+    res = resolve_item(item(when={"day": "FR", "time": "15:00"}), now, prefs, source=source)
     assert res.needs_confirm is confirm
     assert len(res.reminders) == 1  # the reminder is still planned
 

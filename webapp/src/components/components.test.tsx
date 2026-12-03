@@ -75,7 +75,7 @@ describe("Segmented", () => {
 function detail(over: Partial<ItemDetail> = {}): ItemDetail {
   return {
     id: 4,
-    kind: "task",
+    kind: "reminder",
     title: "Переезд",
     details: null,
     tags: [],

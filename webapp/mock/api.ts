@@ -36,13 +36,14 @@ class HttpError extends Error {
 
 const bad = (message: string, field?: string) => new HttpError(400, "bad_request", message, field);
 const conflict = (code: string, message: string) => new HttpError(409, code, message);
-const KINDS: Kind[] = ["task", "event", "idea", "note", "purchase", "link", "meme", "quote", "other"];
+const KINDS: Kind[] = ["reminder", "idea", "note", "link", "meme", "quote", "other"];
+/** The kinds before the merge (an older client): all of them are a reminder now. */
+const LEGACY_KINDS = new Set(["task", "event", "purchase"]);
+const normalizeKind = (kind: string): string => (LEGACY_KINDS.has(kind) ? "reminder" : kind);
 const LABELS: Record<Kind, [string, string]> = {
-  task: ["Задача", "📌"],
-  event: ["Событие", "📅"],
+  reminder: ["Напоминание", "📌"],
   idea: ["Идея", "💡"],
   note: ["Заметка", "📝"],
-  purchase: ["Покупка", "🛒"],
   link: ["Ссылка", "🔗"],
   meme: ["Мем", "😂"],
   quote: ["Цитата", "💬"],
@@ -192,9 +193,10 @@ export class MockApi {
     if ("details" in patch) item.details = (patch.details ?? "").trim() || null;
     if (patch.tags) item.tags = [...new Set(patch.tags.map((t) => t.replace(/^#/, "").toLowerCase()))];
     if (patch.kind) {
-      if (!KINDS.includes(patch.kind)) throw bad("Неизвестная категория", "kind");
-      item.kind = patch.kind;
-      if (["task", "event", "purchase"].includes(patch.kind) && item.due === null && !item.someday) {
+      const kind = normalizeKind(patch.kind) as Kind;
+      if (!KINDS.includes(kind)) throw bad("Неизвестная категория", "kind");
+      item.kind = kind;
+      if (kind === "reminder" && item.due === null && !item.someday) {
         this.db.setDue(item, zonedToUtc(`${this.db.today(now)}T${this.db.prefs.task_default_time}`, this.db.prefs.tz).getTime(), "default");
       }
     }
@@ -321,8 +323,8 @@ export class MockApi {
         return this.answer(item, `⏰ Напомню ${fmtDateTime(fire, tz, now)}`, now);
       }
       case "split":
-        if (this.db.steps(item.id).length) throw conflict("has_steps", "У задачи уже есть шаги.");
-        if (item.kind !== "task" || item.status !== "open" || item.recActive || item.parent !== null) throw conflict("cant_split", "Разбить можно только открытую задачу.");
+        if (this.db.steps(item.id).length) throw conflict("has_steps", "📋 У напоминания уже есть шаги.");
+        if (item.kind !== "reminder" || item.status !== "open" || item.recActive || item.parent !== null) throw conflict("cant_split", "🤷 Эту запись не разбить на шаги: она уже закрыта, повторяется или сама — шаг.");
         return this.enqueue("split", item, "", now);
       case "steps": {
         if (item.parent !== null || item.recActive) throw conflict("cant_have_steps", "К этой записи нельзя добавить шаги: она сама шаг или повторяется.");
@@ -330,7 +332,7 @@ export class MockApi {
         if (!title || title.length > 120) throw bad("Название — от 1 до 120 символов", "title");
         const steps = this.db.steps(item.id);
         if (steps.length >= 20) throw conflict("checklist_full", "В чек-листе уже 20 шагов.");
-        const step = this.db.add({ kind: "task", title, parent: item.id, position: steps.length + 1 }, now);
+        const step = this.db.add({ kind: "reminder", title, parent: item.id, position: steps.length + 1 }, now);
         if (body.due_local) {
           const { due, precision } = this.dueFromLocal(body.due_local);
           this.db.setDue(step, due, precision);
@@ -421,7 +423,7 @@ export class MockApi {
     }
     if (job.kind === "split") {
       const titles = [`Составить план: ${item.title.toLowerCase()}`, "Собрать всё нужное", "Сделать", "Проверить результат"];
-      titles.forEach((title, i) => this.db.add({ kind: "task", title, parent: item.id, position: i + 1 }, now));
+      titles.forEach((title, i) => this.db.add({ kind: "reminder", title, parent: item.id, position: i + 1 }, now));
       job.result = { ok: true, reason: null, message: null, steps: titles.length };
       return;
     }
@@ -521,7 +523,7 @@ export class MockApi {
       return;
     }
     if (/уточни/i.test(text)) {
-      raw.ask = { question: "🤔 Это задача или идея?", options: ["Задача", "Идея", "Заметка"] };
+      raw.ask = { question: "🤔 Это напоминание или идея?", options: ["Напоминание", "Идея", "Заметка"] };
       return;
     }
     if (/^(перенеси|измени)/i.test(text)) {
@@ -533,7 +535,7 @@ export class MockApi {
 
   private create(text: string, now: number, rawId: number, kind?: Kind): MItem {
     const t = text.toLowerCase();
-    const guessed: Kind = kind ?? (/https?:\/\//.test(t) ? "link" : /купить/.test(t) ? "purchase" : /идея/.test(t) ? "idea" : /встреча|врач|стоматолог/.test(t) ? "event" : "task");
+    const guessed: Kind = kind ?? (/https?:\/\//.test(t) ? "link" : /идея/.test(t) ? "idea" : "reminder");
     const item = this.db.add({ kind: guessed, title: text.replace(/^(идея|уточни)[:,]?\s*/i, "").slice(0, 120), rawId, fromApp: true, sourceText: text, created: now }, now);
     const due = this.parseWhen(text, now);
     if (/когда-нибудь/.test(t)) item.someday = true;
@@ -542,7 +544,7 @@ export class MockApi {
       item.period = p.period;
       this.db.setDue(item, p.due, p.precision);
     } else if (due !== null && /завтра|сегодня|через|\d/.test(t)) this.db.setDue(item, due, "exact");
-    else if (["task", "event", "purchase"].includes(guessed)) {
+    else if (guessed === "reminder") {
       this.db.setDue(item, zonedToUtc(`${this.db.today(now)}T19:00`, this.db.prefs.tz).getTime(), "default");
     }
     const url = /https?:\/\/\S+/.exec(text)?.[0];
@@ -559,7 +561,7 @@ export class MockApi {
       const chosen = raw.ask.options[option];
       if (chosen === undefined) throw bad("Нет такого варианта", "option");
       raw.ask = null;
-      const kindOf: Record<string, Kind> = { Задача: "task", Идея: "idea", Заметка: "note" };
+      const kindOf: Record<string, Kind> = { Напоминание: "reminder", Идея: "idea", Заметка: "note" };
       raw.items = [this.create(raw.text, now, raw.id, kindOf[chosen] ?? "note").id];
       raw.note = null;
     } else {
@@ -668,7 +670,7 @@ export class MockApi {
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw bad("limit — от 1 до 100", "limit");
     return this.db.feed(now, {
       q: (query.get("q") ?? "").trim(),
-      kinds: csv("kinds"),
+      kinds: [...new Set(csv("kinds").map(normalizeKind))],
       tags: csv("tags").map((t) => t.replace(/^#/, "").toLowerCase()),
       status: query.get("status") ?? "any",
       from: query.get("from") ?? "",

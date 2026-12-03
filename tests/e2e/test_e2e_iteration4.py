@@ -25,7 +25,7 @@ VOICE = {"file_id": "voice-1", "file_unique_id": "uv1", "duration": 3, "mime_typ
 SPEECH = "Купить наушники в обед"
 HEADPHONES = {
     "intent": "save",
-    "items": [{"kind": "purchase", "title": "Купить наушники", "when": {"text": "в обед", "time": "lunch"}}],
+    "items": [{"kind": "reminder", "title": "Купить наушники", "when": {"text": "в обед", "time": "lunch"}}],
 }
 
 
@@ -75,7 +75,7 @@ async def test_a_voice_note_that_is_not_speech_is_not_saved_and_can_be_retried(e
     assert edit.text == "🎤 Распознаю ещё раз…" and "reply_markup" not in edit.params
     card = await e2e.wait(lambda: e2e.tg.replies_to(message_id)[1:], "the card")
     await e2e.reaction(message_id, "👌")
-    assert card[0].text.startswith("🛒 <b>Купить наушники</b>")
+    assert card[0].text.startswith("📌 <b>Купить наушники</b>")
     assert "🎤 «Купить наушники в обед»" in card[0].text
     assert e2e.tg.reactions(message_id) == ["👀", "🤔", "👀", "👌"]
     assert (await e2e.raw(message_id)).transcript == SPEECH

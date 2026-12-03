@@ -4,7 +4,7 @@ import type { Row } from "../api/types";
 export function row(over: Partial<Row> = {}): Row {
   return {
     id: 1,
-    kind: "task",
+    kind: "reminder",
     title: "Позвонить в банк",
     tags: [],
     status: "open",

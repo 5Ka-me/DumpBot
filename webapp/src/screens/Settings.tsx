@@ -41,6 +41,8 @@ const TIME_KEYS = [
   "digest_weekly_time",
 ] as const satisfies readonly (keyof Prefs)[];
 const SETTINGS_DRAFT = "settings";
+/** Preferences the chat manages (/de): the form neither shows nor sends them, so it never reverts them. */
+const CHAT_ONLY: ReadonlySet<string> = new Set(["de_enabled", "de_level", "de_times"]);
 const TZ_FALLBACK = ["Europe/Warsaw", "Europe/Berlin", "Europe/Minsk", "Europe/Kyiv", "Europe/Moscow", "Europe/London"];
 
 export function toDraft(prefs: Prefs): Draft {
@@ -55,7 +57,9 @@ export function toDraft(prefs: Prefs): Draft {
 /** The fields of `draft` that differ from `prefs` as typed (what an unsaved form keeps). */
 export function changedFields(prefs: Prefs, draft: Draft): Partial<Draft> {
   const saved = toDraft(prefs);
-  return Object.fromEntries(Object.entries(draft).filter(([key, value]) => saved[key as keyof Draft] !== value));
+  return Object.fromEntries(
+    Object.entries(draft).filter(([key, value]) => !CHAT_ONLY.has(key) && saved[key as keyof Draft] !== value),
+  );
 }
 
 /** The changed preferences of `draft` against `prefs`, or the errors of fields that do not parse. */
@@ -63,6 +67,7 @@ export function diffPrefs(prefs: Prefs, draft: Draft): { patch: SettingsPatch; e
   const patch: Record<string, unknown> = {};
   const errors: Record<string, string> = {};
   for (const key of Object.keys(prefs) as (keyof Prefs)[]) {
+    if (CHAT_ONLY.has(key)) continue;
     const value = draft[key];
     let parsed: unknown = value;
     if (key in INT_LIMITS) {
@@ -286,7 +291,7 @@ function SettingsForm({ data, onSaved }: { data: SettingsResponse; onSaved: (nex
           </datalist>
           <FieldError text={errors.tz} />
         </label>
-        {time("task_default_time", "Задача без времени", "когда напомнить, если время не сказано")}
+        {time("task_default_time", "Напоминание без времени", "когда напомнить, если время не сказано")}
         <NumberField
           label="«На днях» — это через"
           value={draft.soon_days}

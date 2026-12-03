@@ -18,7 +18,7 @@ MOVE = {
     "intent": "save",
     "items": [
         {
-            "kind": "task",
+            "kind": "reminder",
             "title": "Переезд",
             "steps": [{"title": "Упаковать вещи"}, {"title": "Заказать машину"}],
         }
@@ -47,19 +47,19 @@ async def test_candidates_go_to_the_model_and_only_their_ids_are_linked(
     ctx, add_raw, fake_ai, bot, make_items, t0, db
 ) -> None:
     [old, _] = await make_items(
-        {"kind": "purchase", "title": "Купить наушники Sony"},
+        {"kind": "reminder", "title": "Купить наушники Sony"},
         {"kind": "note", "title": "Погода"},
         now=t0 - timedelta(days=24),
     )
     raw = await add_raw("купить чехол для наушников Sony")
     fake_ai.push(
-        {"items": [{"kind": "purchase", "title": "Купить чехол для наушников Sony", "related": [old.item.id, 4242]}]}
+        {"items": [{"kind": "reminder", "title": "Купить чехол для наушников Sony", "related": [old.item.id, 4242]}]}
     )
     await processor.handle_message(ctx, {"raw_id": raw.id})
 
     [inp] = fake_ai.inputs
     assert inp.related == [
-        {"id": old.item.id, "kind": "purchase", "title": "Купить наушники Sony", "date": "2026-09-12"}
+        {"id": old.item.id, "kind": "reminder", "title": "Купить наушники Sony", "date": "2026-09-12"}
     ]
     [new] = await db(select(Item).where(Item.raw_message_id == raw.id))
     links = await db(select(ItemLink))
@@ -70,7 +70,7 @@ async def test_candidates_go_to_the_model_and_only_their_ids_are_linked(
 
 
 async def test_a_question_gets_no_candidates(ctx, add_raw, fake_ai, make_items, t0) -> None:
-    await make_items({"kind": "purchase", "title": "Купить наушники"}, now=t0)
+    await make_items({"kind": "reminder", "title": "Купить наушники"}, now=t0)
     raw = await add_raw("? где наушники", force_query=True)
     fake_ai.push({"intent": "query", "query": {"text": "наушники"}})
     await processor.handle_message(ctx, {"raw_id": raw.id})
@@ -104,7 +104,7 @@ async def test_steps_in_a_message_make_one_card_with_the_checklist(ctx, add_raw,
 
 
 async def test_split_by_a_reply_to_the_card(ctx, add_raw, fake_ai, bot, make_items, t0, db, get) -> None:
-    [created] = await make_items({"kind": "task", "title": "Отпуск"}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Отпуск"}, now=t0)
     raw = await add_raw("разбей на шаги", reply_item_id=created.item.id, message_id=700)
     fake_ai.push({"intent": "edit", "edit": {"action": "split"}})
     fake_ai.splits.append(["Купить билеты", "Забронировать отель"])
@@ -113,7 +113,7 @@ async def test_split_by_a_reply_to_the_card(ctx, add_raw, fake_ai, bot, make_ite
 
     [inp] = fake_ai.split_inputs
     assert inp.note == "разбей на шаги"
-    assert inp.task == {"kind": "task", "title": "Отпуск", "due_local": "2026-10-06 19:00"}
+    assert inp.task == {"kind": "reminder", "title": "Отпуск", "due_local": "2026-10-06 19:00"}
     assert [s.title for s in await steps_of(db, created.item.id)] == ["Купить билеты", "Забронировать отель"]
     [card] = bot.sent
     assert reply_to(card) == 700 and "☐ 1. Купить билеты" in card["text"]
@@ -137,7 +137,7 @@ async def test_split_of_an_item_with_steps_only_shows_the_card(ctx, add_raw, fak
 
 
 async def test_split_by_target(ctx, add_raw, fake_ai, bot, make_items, t0, db) -> None:
-    [created] = await make_items({"kind": "task", "title": "Ремонт на кухне"}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Ремонт на кухне"}, now=t0)
     raw = await add_raw("разбей ремонт на кухне на шаги")
     fake_ai.push({"intent": "edit", "edit": {"target": "ремонт на кухне", "action": "split"}})
     fake_ai.splits.append(["Выбрать плитку", "Найти мастера"])
@@ -151,7 +151,7 @@ async def test_split_by_target(ctx, add_raw, fake_ai, bot, make_items, t0, db) -
 
 
 async def test_split_job_redraws_the_card(ctx, fake_ai, bot, make_items, t0, db) -> None:
-    [created] = await make_items({"kind": "task", "title": "Ремонт", "details": "кухня и ванная"}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Ремонт", "details": "кухня и ванная"}, now=t0)
     fake_ai.splits.append(["Выбрать плитку", "Найти мастера", "Купить материалы"])
     await processor.handle_split(ctx, {"item_id": created.item.id, "message_id": 555, "now": t0.isoformat()})
 
@@ -164,7 +164,7 @@ async def test_split_job_redraws_the_card(ctx, fake_ai, bot, make_items, t0, db)
 
 
 async def test_split_job_with_nothing_to_split(ctx, fake_ai, bot, make_items, t0, db) -> None:
-    [created] = await make_items({"kind": "task", "title": "Позвонить маме"}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Позвонить маме"}, now=t0)
     fake_ai.splits.append([])
     await processor.handle_split(ctx, {"item_id": created.item.id, "message_id": 555})
     [note] = bot.sent
@@ -173,11 +173,13 @@ async def test_split_job_with_nothing_to_split(ctx, fake_ai, bot, make_items, t0
 
 
 async def test_split_job_of_a_closed_item_asks_nothing(ctx, fake_ai, bot, make_items, t0) -> None:
-    [created] = await make_items({"kind": "task", "title": "Сделано", "when": {"day": "+0", "time": "12:00"}}, now=t0)
+    [created] = await make_items(
+        {"kind": "reminder", "title": "Сделано", "when": {"day": "+0", "time": "12:00"}}, now=t0
+    )
     await processor.handle_split(ctx, {"item_id": created.item.id, "message_id": 555})  # still open: it splits
     assert len(fake_ai.split_inputs) == 1
 
-    [series] = await make_items({"kind": "task", "title": "Зарядка", "rrule": "FREQ=DAILY"}, now=t0)
+    [series] = await make_items({"kind": "reminder", "title": "Зарядка", "rrule": "FREQ=DAILY"}, now=t0)
     await processor.handle_split(ctx, {"item_id": series.item.id, "message_id": 556})
     assert len(fake_ai.split_inputs) == 1
     assert bot.sent[-1]["text"].startswith(processor.CANT_SPLIT_TEXT)
@@ -187,7 +189,7 @@ async def test_split_job_of_a_closed_item_asks_nothing(ctx, fake_ai, bot, make_i
 
 
 async def test_split_job_failures(ctx, fake_ai, bot, make_items, t0, db) -> None:
-    [created] = await make_items({"kind": "task", "title": "Ремонт"}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Ремонт"}, now=t0)
     payload = {"item_id": created.item.id, "message_id": 555}
 
     fake_ai.splits.append(AIBadResponse("no valid steps"))
@@ -209,13 +211,13 @@ async def test_split_job_failures(ctx, fake_ai, bot, make_items, t0, db) -> None
 
 
 async def test_a_split_job_that_waited_plans_from_its_run_time(ctx, fake_ai, make_items, t0) -> None:
-    [created] = await make_items({"kind": "task", "title": "Ремонт"}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Ремонт"}, now=t0)
     fake_ai.splits.extend([["Выбрать плитку"], ["Найти мастера"]])
     pressed = t0 - timedelta(days=12)  # queued on Sep 24, deferred by the budget until today
     await processor.handle_split(ctx, {"item_id": created.item.id, "message_id": 555, "now": pressed.isoformat()})
     assert fake_ai.split_inputs[0].now == t0  # "завтра" of a step is tomorrow, not Sep 25
 
-    [other] = await make_items({"kind": "task", "title": "Переезд"}, now=t0)
+    [other] = await make_items({"kind": "reminder", "title": "Переезд"}, now=t0)
     fresh = t0 - timedelta(minutes=2)  # a job that ran right away keeps the press time
     await processor.handle_split(ctx, {"item_id": other.item.id, "message_id": 556, "now": fresh.isoformat()})
     assert fake_ai.split_inputs[1].now == fresh
@@ -227,7 +229,9 @@ async def test_a_split_job_that_waited_plans_from_its_run_time(ctx, fake_ai, mak
 async def test_a_new_time_for_a_ticked_step_redraws_the_reopened_parent(
     ctx, fake_ai, bot, make_items, t0, db, sessionmaker
 ) -> None:
-    [created] = await make_items({"kind": "task", "title": "Переезд", "steps": [{"title": "Упаковать вещи"}]}, now=t0)
+    [created] = await make_items(
+        {"kind": "reminder", "title": "Переезд", "steps": [{"title": "Упаковать вещи"}]}, now=t0
+    )
     [step] = await steps_of(db, created.item.id)
     async with sessionmaker() as s:
         await items.toggle_step(s, step.id, done=True, prefs=Prefs(tz="Europe/Warsaw"), now=t0)
@@ -247,7 +251,7 @@ async def test_a_new_time_for_a_ticked_step_redraws_the_reopened_parent(
 
 async def test_done_by_a_reply_to_the_last_step_celebrates(ctx, add_raw, fake_ai, bot, make_items, t0, db) -> None:
     [created] = await make_items(
-        {"kind": "task", "title": "Переезд", "steps": [{"title": "Отдать ключи"}]},
+        {"kind": "reminder", "title": "Переезд", "steps": [{"title": "Отдать ключи"}]},
         now=t0,
     )
     [step] = await steps_of(db, created.item.id)

@@ -1,4 +1,4 @@
-/** «Задачи»: open tasks (with a time first), «когда-нибудь», repeating ones. */
+/** «Напоминания»: open reminders (with a time first), «когда-нибудь», repeating ones. */
 import { useState } from "react";
 import { api } from "../api";
 import type { Row, RowsResponse } from "../api/types";
@@ -16,7 +16,7 @@ const LOADERS: Record<Mode, (signal: AbortSignal) => Promise<RowsResponse>> = {
 };
 
 const EMPTY: Record<Mode, { emoji: string; title: string; text: string }> = {
-  tasks: { emoji: "🎉", title: "Открытых задач нет", text: "Всё сделано — или ещё не закинуто." },
+  tasks: { emoji: "🎉", title: "Открытых напоминаний нет", text: "Всё сделано — или ещё не закинуто." },
   someday: {
     emoji: "🌙",
     title: "Пока пусто",
@@ -25,7 +25,7 @@ const EMPTY: Record<Mode, { emoji: string; title: string; text: string }> = {
   recurring: { emoji: "🔁", title: "Повторов нет", text: "Например: «каждый понедельник выносить мусор»." },
 };
 
-/** Open tasks: with a time, then without one (the API sends them in this order). */
+/** Open reminders: with a time, then without one (the API sends them in this order). */
 export function splitByDue(rows: Row[]): { dated: Row[]; undated: Row[] } {
   return { dated: rows.filter((r) => r.due_at || r.period), undated: rows.filter((r) => !r.due_at && !r.period) };
 }
@@ -78,9 +78,9 @@ export function TasksScreen() {
   const [mode, setMode] = useState<Mode>("tasks");
   return (
     <>
-      <ScreenHeader title="Задачи" actions={<RefreshButton onClick={() => markStale(mode)} />} />
+      <ScreenHeader title="Напоминания" actions={<RefreshButton onClick={() => markStale(mode)} />} />
       <Segmented
-        label="Списки задач"
+        label="Списки напоминаний"
         value={mode}
         onChange={setMode}
         options={[

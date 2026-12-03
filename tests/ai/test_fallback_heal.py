@@ -36,7 +36,7 @@ KIMI = "moonshotai/Kimi-K2.6-TEE"
 GLM = "zai-org/GLM-5.3"  # announced: no prices, no features
 NOW = datetime(2026, 11, 4, 12, 5, tzinfo=UTC)
 WARSAW = Prefs(tz="Europe/Warsaw")
-GOOD = {"intent": "save", "items": [{"kind": "purchase", "title": "Купить наушники"}]}
+GOOD = {"intent": "save", "items": [{"kind": "reminder", "title": "Купить наушники"}]}
 PICTURE = {"image": {"description": "Кот"}, "items": [{"kind": "meme", "title": "Кот"}]}
 STEPS = {"steps": [{"title": "Собрать документы"}, {"title": "Записаться"}]}
 UNAVAILABLE = "No instances available (yet) for chute_id=abc"

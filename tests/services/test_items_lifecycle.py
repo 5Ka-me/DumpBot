@@ -16,15 +16,15 @@ from dumpbot.domain.prefs import Prefs
 from dumpbot.services import items, query
 from dumpbot.services.settings_repo import save_prefs
 
-DAILY_9 = {"kind": "task", "title": "Зарядка", "rrule": "FREQ=DAILY", "when": {"time": "09:00"}}
-WEEKLY_MO_9 = {"kind": "task", "title": "Вынести мусор", "rrule": "FREQ=WEEKLY;BYDAY=MO", "when": {"time": "09:00"}}
+DAILY_9 = {"kind": "reminder", "title": "Зарядка", "rrule": "FREQ=DAILY", "when": {"time": "09:00"}}
+WEEKLY_MO_9 = {"kind": "reminder", "title": "Вынести мусор", "rrule": "FREQ=WEEKLY;BYDAY=MO", "when": {"time": "09:00"}}
 
 
 # --- done / undone ---------------------------------------------------------------------------------------------
 
 
 async def test_mark_done_one_off(session, make, reminders_of, local, now, prefs):
-    [c] = await make({"kind": "task", "title": "Оплатить счёт", "when": {"time": "15:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Оплатить счёт", "when": {"time": "15:00"}}, now=now)
     done_at = local(2026, 10, 6, 11, 0)
     occ = await items.mark_done(session, c.occurrence.id, done_at, prefs)
     assert occ.status == "done"
@@ -35,7 +35,7 @@ async def test_mark_done_one_off(session, make, reminders_of, local, now, prefs)
 
 
 async def test_mark_done_keeps_sent_reminders(session, make, reminders_of, local, now, prefs):
-    [c] = await make({"kind": "event", "title": "Врач", "when": {"time": "15:00"}, "lead": [60, 10]}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Врач", "when": {"time": "15:00"}, "lead": [60, 10]}, now=now)
     first = (await session.scalars(select(Reminder).where(Reminder.occurrence_id == c.occurrence.id))).all()
     early = min(first, key=lambda r: r.fire_at)
     early.status = "sent"
@@ -48,7 +48,7 @@ async def test_mark_done_keeps_sent_reminders(session, make, reminders_of, local
 
 
 async def test_mark_done_is_idempotent(session, make, local, now, prefs):
-    [c] = await make({"kind": "task", "title": "Оплатить счёт"}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Оплатить счёт"}, now=now)
     first = local(2026, 10, 6, 11, 0)
     await items.mark_done(session, c.occurrence.id, first, prefs)
     await items.mark_done(session, c.occurrence.id, local(2026, 10, 6, 12, 0), prefs)
@@ -80,7 +80,7 @@ async def test_mark_done_early_on_recurring_skips_to_following(session, make, oc
 
 
 async def test_mark_done_last_of_count_finishes_item(session, make, occurrences_of, local, now, prefs):
-    spec = {"kind": "task", "title": "Таблетки", "rrule": "FREQ=DAILY;COUNT=1", "when": {"time": "21:00"}}
+    spec = {"kind": "reminder", "title": "Таблетки", "rrule": "FREQ=DAILY;COUNT=1", "when": {"time": "21:00"}}
     [c] = await make(spec, now=now)
     await items.mark_done(session, c.occurrence.id, local(2026, 10, 6, 21, 5), prefs)
     assert c.item.rec_active is False
@@ -89,7 +89,7 @@ async def test_mark_done_last_of_count_finishes_item(session, make, occurrences_
 
 
 async def test_mark_undone_replans_reminders(session, make, reminders_of, local, now, prefs):
-    [c] = await make({"kind": "task", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=now)
     await items.mark_done(session, c.occurrence.id, now, prefs)
     occ = await items.mark_undone(session, c.occurrence.id, prefs=prefs, now=now)
     assert occ.status == "open"
@@ -101,7 +101,7 @@ async def test_mark_undone_replans_reminders(session, make, reminders_of, local,
 
 async def test_mark_undone_without_prefs_uses_stored_owner_prefs(session, make, reminders_of, local, now, prefs):
     await save_prefs(session, 42, Prefs(quiet_start=time(9, 0), quiet_end=time(11, 0)))
-    [c] = await make({"kind": "task", "title": "Отчёт", "when": {"day": "+1"}}, now=now)  # tomorrow 10:00, auto
+    [c] = await make({"kind": "reminder", "title": "Отчёт", "when": {"day": "+1"}}, now=now)  # tomorrow 10:00, auto
     await items.mark_done(session, c.occurrence.id, now, prefs)
     # the test's "now", not the wall clock: on the real 2026-10-07 after 10:00 the reminder would be in the past
     await items.mark_undone(session, c.occurrence.id, now=now)
@@ -110,7 +110,7 @@ async def test_mark_undone_without_prefs_uses_stored_owner_prefs(session, make, 
 
 
 async def test_mark_undone_on_open_occurrence_is_noop(session, make, reminders_of, now):
-    [c] = await make({"kind": "task", "title": "Отчёт", "when": {"time": "15:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Отчёт", "when": {"time": "15:00"}}, now=now)
     before = await reminders_of(c.occurrence.id)
     await items.mark_undone(session, c.occurrence.id, prefs=Prefs(), now=now)
     assert await reminders_of(c.occurrence.id) == before
@@ -120,7 +120,7 @@ async def test_mark_undone_on_open_occurrence_is_noop(session, make, reminders_o
 
 
 async def test_snooze_minutes_moves_the_time(session, make, reminders_of, local, now, prefs):
-    [c] = await make({"kind": "purchase", "title": "Купить наушники", "when": {"time": "lunch"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Купить наушники", "when": {"time": "lunch"}}, now=now)
     at = local(2026, 10, 6, 13, 1)  # the 13:00 reminder came, "⏰ 15 мин"
     reminder = await items.snooze(session, c.occurrence.id, minutes=15, prefs=prefs, now=at)
     assert reminder.id is not None
@@ -133,7 +133,7 @@ async def test_snooze_minutes_moves_the_time(session, make, reminders_of, local,
 
 
 async def test_snooze_shows_the_new_time_in_the_agenda(session, make, local, now, prefs):
-    [c] = await make({"kind": "task", "title": "Позвонить маме", "when": {"time": "13:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Позвонить маме", "when": {"time": "13:00"}}, now=now)
     await items.snooze(session, c.occurrence.id, minutes=60, prefs=prefs, now=local(2026, 10, 6, 13, 2))
     await session.flush()
     agenda = await query.agenda(session, prefs, local(2026, 10, 6, 13, 5))
@@ -147,7 +147,7 @@ async def test_snooze_shows_the_new_time_in_the_agenda(session, make, local, now
 
 
 async def test_snooze_tomorrow_uses_due_time_of_day(session, make, local, now, prefs):
-    [c] = await make({"kind": "task", "title": "Позвонить маме", "when": {"time": "13:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Позвонить маме", "when": {"time": "13:00"}}, now=now)
     reminder = await items.snooze(session, c.occurrence.id, tomorrow=True, prefs=prefs, now=local(2026, 10, 6, 13, 5))
     assert reminder.fire_at == local(2026, 10, 7, 13, 0)
     assert c.occurrence.due_at == local(2026, 10, 7, 13, 0)
@@ -155,7 +155,9 @@ async def test_snooze_tomorrow_uses_due_time_of_day(session, make, local, now, p
 
 async def test_snooze_to_this_evening_moves_the_time(session, make, reminders_of, local, prefs):
     # [🌙 Вечером] on the 10:00 reminder (iteration 3, §4): the item is due tonight at the evening slot
-    [c] = await make({"kind": "task", "title": "Позвонить маме", "when": {"time": "10:00"}}, now=local(2026, 10, 6, 9))
+    [c] = await make(
+        {"kind": "reminder", "title": "Позвонить маме", "when": {"time": "10:00"}}, now=local(2026, 10, 6, 9)
+    )
     at = local(2026, 10, 6, 10, 2)
     reminder = await items.snooze(session, c.occurrence.id, at=timeresolve.tonight(at, prefs), prefs=prefs, now=at)
     assert (reminder.fire_at, reminder.auto, reminder.occurrence_id) == (local(2026, 10, 6, 19), False, c.occurrence.id)
@@ -171,7 +173,7 @@ async def test_snooze_to_this_evening_moves_the_time(session, make, reminders_of
 
 async def test_snooze_to_this_evening_never_moves_a_later_item_earlier(session, make, reminders_of, local, now, prefs):
     # snoozed to tonight, an item due tomorrow keeps its time: one more reminder tonight
-    [c] = await make({"kind": "task", "title": "Встреча", "when": {"day": "+1", "time": "13:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Встреча", "when": {"day": "+1", "time": "13:00"}}, now=now)
     reminder = await items.snooze(session, c.occurrence.id, at=local(2026, 10, 6, 19), prefs=prefs, now=now)
     assert reminder.fire_at == local(2026, 10, 6, 19)
     assert c.occurrence.due_at == local(2026, 10, 7, 13)
@@ -180,7 +182,7 @@ async def test_snooze_to_this_evening_never_moves_a_later_item_earlier(session, 
 
 
 async def test_snooze_needs_exactly_one_target_ahead(session, make, local, now, prefs):
-    [c] = await make({"kind": "task", "title": "Отчёт", "when": {"time": "15:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Отчёт", "when": {"time": "15:00"}}, now=now)
     with pytest.raises(ValueError, match="ahead"):
         await items.snooze(session, c.occurrence.id, at=now, prefs=prefs, now=now)
     with pytest.raises(ValueError, match="exactly one"):
@@ -188,13 +190,13 @@ async def test_snooze_needs_exactly_one_target_ahead(session, make, local, now, 
 
 
 async def test_snooze_tomorrow_relative_to_now_even_if_due_is_later(session, make, local, now, prefs):
-    [c] = await make({"kind": "task", "title": "Отчёт", "when": {"day": "+3", "time": "18:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Отчёт", "when": {"day": "+3", "time": "18:00"}}, now=now)
     reminder = await items.snooze(session, c.occurrence.id, tomorrow=True, prefs=prefs, now=now)
     assert reminder.fire_at == local(2026, 10, 7, 18, 0)
 
 
 async def test_snooze_tomorrow_keeps_wall_time_across_dst(session, make, local, prefs):
-    [c] = await make({"kind": "task", "title": "Отчёт", "when": {"time": "09:00"}}, now=local(2026, 10, 24, 8, 0))
+    [c] = await make({"kind": "reminder", "title": "Отчёт", "when": {"time": "09:00"}}, now=local(2026, 10, 24, 8, 0))
     reminder = await items.snooze(session, c.occurrence.id, tomorrow=True, prefs=prefs, now=local(2026, 10, 24, 9, 1))
     assert reminder.fire_at == local(2026, 10, 25, 9, 0)
     assert reminder.fire_at.astimezone(UTC).hour == 8  # CET after the switch
@@ -202,7 +204,7 @@ async def test_snooze_tomorrow_keeps_wall_time_across_dst(session, make, local, 
 
 @pytest.mark.parametrize("kwargs", [{}, {"minutes": 10, "tomorrow": True}, {"minutes": 0}])
 async def test_snooze_needs_exactly_one_positive_option(session, make, now, prefs, kwargs):
-    [c] = await make({"kind": "task", "title": "x"}, now=now)
+    [c] = await make({"kind": "reminder", "title": "x"}, now=now)
     with pytest.raises(ValueError):
         await items.snooze(session, c.occurrence.id, prefs=prefs, now=now, **kwargs)
 
@@ -211,7 +213,7 @@ async def test_snooze_needs_exactly_one_positive_option(session, make, now, pref
 
 
 async def test_delete_and_restore_one_off(session, make, reminders_of, local, now, prefs):
-    [c] = await make({"kind": "event", "title": "Встреча", "when": {"time": "16:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Встреча", "when": {"time": "16:00"}}, now=now)
     await items.delete_item(session, c.item.id, now)
     assert c.item.status == "deleted"
     assert c.item.deleted_at == now
@@ -226,14 +228,14 @@ async def test_delete_and_restore_one_off(session, make, reminders_of, local, no
 
 
 async def test_restore_does_not_plan_past_reminders(session, make, reminders_of, local, now, prefs):
-    [c] = await make({"kind": "event", "title": "Встреча", "when": {"time": "16:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Встреча", "when": {"time": "16:00"}}, now=now)
     await items.delete_item(session, c.item.id, now)
     await items.restore_item(session, c.item.id, local(2026, 10, 6, 17, 0), prefs)
     assert await reminders_of(c.occurrence.id, "pending") == []
 
 
 async def test_restore_done_item_stays_done(session, make, now, prefs):
-    [c] = await make({"kind": "task", "title": "Отчёт"}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Отчёт"}, now=now)
     await items.mark_done(session, c.occurrence.id, now, prefs)
     await items.delete_item(session, c.item.id, now)
     item = await items.restore_item(session, c.item.id, now, prefs)
@@ -274,17 +276,18 @@ async def test_remove_reminders_silences_series(session, make, occurrences_of, r
 
 
 async def test_set_kind_keeps_reminders(session, make, reminders_of, now):
-    [c] = await make({"kind": "task", "title": "Подумать о докладе", "when": {"time": "18:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Подумать о докладе", "when": {"time": "18:00"}}, now=now)
     before = await reminders_of(c.occurrence.id)
     item = await items.set_kind(session, c.item.id, "idea")
     assert item.kind == "idea"
     assert await reminders_of(c.occurrence.id) == before
+    assert (await items.set_kind(session, c.item.id, "event")).kind == "reminder"  # a legacy name is normalised
     with pytest.raises(ValueError):
         await items.set_kind(session, c.item.id, "shopping")
 
 
 async def test_set_title_and_tags(session, make, reminders_of, now):
-    [c] = await make({"kind": "task", "title": "Старое", "tags": ["a"], "when": {"time": "18:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Старое", "tags": ["a"], "when": {"time": "18:00"}}, now=now)
     before = await reminders_of(c.occurrence.id)
     old_updated = c.item.updated_at
     assert (await items.set_title(session, c.item.id, "  Новое   название ")).title == "Новое название"
@@ -356,7 +359,7 @@ async def test_ensure_recurring_does_not_backfill_the_past(session, make, occurr
 
 
 async def test_ensure_recurring_deactivates_exhausted_series(session, make, local, now, prefs):
-    spec = {"kind": "task", "title": "Курс", "rrule": "FREQ=DAILY;COUNT=2", "when": {"time": "09:00"}}
+    spec = {"kind": "reminder", "title": "Курс", "rrule": "FREQ=DAILY;COUNT=2", "when": {"time": "09:00"}}
     # Created before 09:00: COUNT is counted from rec_dtstart_local (today 09:00), so that is instance 1.
     [c] = await make(spec, now=local(2026, 10, 6, 8, 0))
     assert c.occurrence.due_at == local(2026, 10, 6, 9, 0)
@@ -378,7 +381,7 @@ async def test_ensure_recurring_keeps_wall_time_across_dst(session, make, occurr
 async def test_ensure_recurring_default_time_series_uses_auto_reminders(
     session, make, occurrences_of, reminders_of, local, now, prefs
 ):
-    [c] = await make({"kind": "task", "title": "Полить цветы", "rrule": "FREQ=DAILY"}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Полить цветы", "rrule": "FREQ=DAILY"}, now=now)
     assert c.occurrence.due_at == local(2026, 10, 6, 19, 0)
     assert c.occurrence.precision == "default"
     await items.ensure_recurring(session, prefs, local(2026, 10, 6, 19, 1))
@@ -392,9 +395,9 @@ async def test_ensure_recurring_default_time_series_uses_auto_reminders(
 
 async def test_move_to_tomorrow(session, make, reminders_of, local, now, prefs):
     created = await make(
-        {"kind": "task", "title": "Прошедшая", "when": {"time": "13:00"}},
-        {"kind": "task", "title": "Поздняя", "when": {"time": "23:00"}},
-        {"kind": "task", "title": "Без времени"},
+        {"kind": "reminder", "title": "Прошедшая", "when": {"time": "13:00"}},
+        {"kind": "reminder", "title": "Поздняя", "when": {"time": "23:00"}},
+        {"kind": "reminder", "title": "Без времени"},
         now=now,
     )
     evening = local(2026, 10, 6, 21, 0)
@@ -417,8 +420,8 @@ async def test_move_to_tomorrow(session, make, reminders_of, local, now, prefs):
 
 async def test_move_to_tomorrow_skips_done_and_overdue_goes_to_tomorrow(session, make, local, now, prefs):
     done, old = await make(
-        {"kind": "task", "title": "Сделано", "when": {"time": "12:00"}},
-        {"kind": "task", "title": "Давно", "when": {"time": "11:00"}},
+        {"kind": "reminder", "title": "Сделано", "when": {"time": "12:00"}},
+        {"kind": "reminder", "title": "Давно", "when": {"time": "11:00"}},
         now=now,
     )
     await items.mark_done(session, done.occurrence.id, now, prefs)
@@ -449,7 +452,7 @@ async def test_move_to_tomorrow_merges_into_existing_series_instance(
 async def test_snooze_leaves_exactly_one_notification(session, make, reminders_of, local, now, prefs):
     # "встреча завтра в 15:00, напомни за день и за 30 минут": the item's time is tomorrow 14:30. "+15 мин" on the
     # day-before reminder does not pull tomorrow's meeting to today: it reminds again at 15:15, 14:30 stays.
-    spec = {"kind": "event", "title": "Встреча", "when": {"day": "+1", "time": "15:00"}, "lead": [1440, 30]}
+    spec = {"kind": "reminder", "title": "Встреча", "when": {"day": "+1", "time": "15:00"}, "lead": [1440, 30]}
     [c] = await make(spec, now=now)
     assert c.occurrence.due_at == local(2026, 10, 7, 14, 30)
     day_before = local(2026, 10, 6, 15, 0)
@@ -470,7 +473,7 @@ async def test_snooze_of_a_deadlines_evening_reminder_keeps_the_deadline(
     session, make, reminders_of, local, now, prefs
 ):
     # "до пятницы": Thu 19:00 and Fri 10:00. "⏰ 1 час" on Thursday's reminder: Thu 20:00, Friday stays.
-    [c] = await make({"kind": "task", "title": "Отчёт", "when": {"day": "FR", "role": "deadline"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Отчёт", "when": {"day": "FR", "role": "deadline"}}, now=now)
     await items.snooze(session, c.occurrence.id, minutes=60, prefs=prefs, now=local(2026, 10, 8, 19, 0))
     assert c.occurrence.due_at == local(2026, 10, 9, 10, 0)
     assert [f for f, *_ in await reminders_of(c.occurrence.id, "pending")] == [
@@ -485,7 +488,7 @@ async def test_snooze_of_a_deadlines_evening_reminder_keeps_the_deadline(
 
 async def test_snooze_of_a_span_moves_it_to_that_time(session, make, reminders_of, local, now, prefs):
     when = {"text": "на этой неделе", "period": "this_week"}
-    [c] = await make({"kind": "task", "title": "Посмотреть Raspberry Pi", "when": when}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Посмотреть Raspberry Pi", "when": when}, now=now)
     assert (c.occurrence.precision, c.item.period_kind) == ("period", "week")
     await items.snooze(session, c.occurrence.id, tomorrow=True, prefs=prefs, now=local(2026, 10, 9, 19, 1))
     assert (c.occurrence.due_at, c.occurrence.precision) == (local(2026, 10, 10, 19, 0), "exact")
@@ -493,20 +496,20 @@ async def test_snooze_of_a_span_moves_it_to_that_time(session, make, reminders_o
 
 
 async def test_snooze_cancels_reminders_up_to_the_snoozed_time(session, make, reminders_of, local, now, prefs):
-    spec = {"kind": "event", "title": "Врач", "when": {"time": "15:00"}, "lead": [60, 5]}
+    spec = {"kind": "reminder", "title": "Врач", "when": {"time": "15:00"}, "lead": [60, 5]}
     [c] = await make(spec, now=now)  # 14:00 and 14:55
     await items.snooze(session, c.occurrence.id, minutes=60, prefs=prefs, now=local(2026, 10, 6, 14, 0))
     assert await reminders_of(c.occurrence.id, "pending") == [(local(2026, 10, 6, 15, 0), "pending", 0, False)]
 
 
 async def test_snooze_tomorrow_after_midnight_is_the_day_that_has_started(session, make, local, now, prefs):
-    [c] = await make({"kind": "event", "title": "Созвон", "when": {"time": "23:55"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Созвон", "when": {"time": "23:55"}}, now=now)
     reminder = await items.snooze(session, c.occurrence.id, tomorrow=True, prefs=prefs, now=local(2026, 10, 7, 0, 10))
     assert reminder.fire_at == local(2026, 10, 7, 23, 55)  # Wednesday, not Thursday
 
 
 async def test_snooze_tomorrow_after_midnight_never_fires_in_the_past(session, make, local, now, prefs):
-    [c] = await make({"kind": "event", "title": "Созвон", "when": {"day": "+1", "time": "00:20"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Созвон", "when": {"day": "+1", "time": "00:20"}}, now=now)
     reminder = await items.snooze(session, c.occurrence.id, tomorrow=True, prefs=prefs, now=local(2026, 10, 7, 0, 30))
     assert reminder.fire_at == local(2026, 10, 8, 0, 20)
 
@@ -580,19 +583,19 @@ async def test_stop_recurrence_patch_cancels_the_next_instance_too(session, make
 
 
 async def test_move_to_tomorrow_after_midnight_is_the_day_that_has_started(session, make, local, now, prefs):
-    [c] = await make({"kind": "task", "title": "Позвонить", "when": {"time": "15:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Позвонить", "when": {"time": "15:00"}}, now=now)
     [moved] = await items.move_to_tomorrow(session, [c.occurrence.id], prefs, local(2026, 10, 7, 0, 30))
     assert moved.due_at == local(2026, 10, 7, 15, 0)  # Wednesday, not Thursday
 
 
 async def test_move_to_tomorrow_never_lands_in_the_past(session, make, local, now, prefs):
-    [c] = await make({"kind": "task", "title": "Поздно", "when": {"day": "+1", "time": "00:15"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Поздно", "when": {"day": "+1", "time": "00:15"}}, now=now)
     [moved] = await items.move_to_tomorrow(session, [c.occurrence.id], prefs, local(2026, 10, 7, 1, 0))
     assert moved.due_at == local(2026, 10, 8, 0, 15)
 
 
 async def test_move_to_tomorrow_to_a_given_day(session, make, local, now, prefs):
-    [c] = await make({"kind": "task", "title": "Вторник", "when": {"time": "15:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Вторник", "when": {"time": "15:00"}}, now=now)
     wed_8 = local(2026, 10, 7, 8, 0)
     [moved] = await items.move_to_tomorrow(session, [c.occurrence.id], prefs, wed_8, day=date(2026, 10, 7))
     assert moved.due_at == local(2026, 10, 7, 15, 0)
@@ -601,7 +604,7 @@ async def test_move_to_tomorrow_to_a_given_day(session, make, local, now, prefs)
 
 
 async def test_concurrent_snoozes_leave_one_pending_reminder(sessionmaker, make, local, now, prefs):
-    [c] = await make({"kind": "task", "title": "Купить хлеб", "when": {"time": "11:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Купить хлеб", "when": {"time": "11:00"}}, now=now)
     at = local(2026, 10, 6, 11, 0)
     async with sessionmaker() as first, sessionmaker() as second:
         await items.snooze(first, c.occurrence.id, minutes=15, prefs=prefs, now=at)  # holds the occurrence lock

@@ -61,7 +61,7 @@ def new_raw(session: AsyncSession) -> Callable[..., Awaitable[RawMessage]]:
 
 @pytest.fixture
 def make(session: AsyncSession, prefs: Prefs) -> Callable[..., Awaitable[list[CreatedItem]]]:
-    """``await make({"kind": "task", "title": "…", "when": {...}}, now=…)`` -> committed CreatedItems."""
+    """``await make({"kind": "reminder", "title": "…", "when": {...}}, now=…)`` -> committed CreatedItems."""
 
     async def _make(
         *specs: dict[str, Any],

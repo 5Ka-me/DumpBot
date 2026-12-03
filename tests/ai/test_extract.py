@@ -20,7 +20,7 @@ QWEN_VL = "Qwen/Qwen3.6-27B-TEE"
 NOW = datetime(2026, 10, 6, 12, 5, tzinfo=UTC)  # 14:05 in Warsaw (CEST)
 GOOD = {
     "intent": "save",
-    "items": [{"kind": "purchase", "title": "Купить наушники", "when": {"text": "в обед", "time": "lunch"}}],
+    "items": [{"kind": "reminder", "title": "Купить наушники", "when": {"text": "в обед", "time": "lunch"}}],
 }
 UNAVAILABLE = "No instances available (yet) for chute_id=abc"
 NOT_FOUND = '{"detail":"model not found: google/gemma-4-31B-turbo-TEE"}'
@@ -43,7 +43,7 @@ async def test_extract_happy_path(fake, client, settings):
     out = await extract(client, settings, make_input())
 
     assert out.model == GEMMA
-    assert out.prompt_version == PROMPT_VERSION == "v10"
+    assert out.prompt_version == PROMPT_VERSION == "v11"
     assert out.extraction.intent == "save"
     assert out.extraction.items[0].when.time == "lunch"
     body = fake.chat_requests[0]
@@ -65,7 +65,7 @@ async def test_think_and_fenced_json_are_accepted(fake, client, settings):
 
 
 async def test_validation_error_is_retried_with_the_error(fake, client, settings):
-    fake.chat_json({"items": [{"kind": "task", "title": "Сделать", "when": {"day": "tomorrow"}}]})
+    fake.chat_json({"items": [{"kind": "reminder", "title": "Сделать", "when": {"day": "tomorrow"}}]})
     fake.chat_json(GOOD)
 
     out = await extract(client, settings, make_input())
@@ -291,19 +291,23 @@ async def test_force_query_keeps_the_models_query(fake, client, settings):
 
 async def test_reply_item_forces_edit_without_target(fake, client, settings):
     fake.chat_json({"intent": "edit", "edit": {"target": "созвон", "when": {"text": "на 15:00", "time": "15:00"}}})
-    snapshot = {"id": 7, "kind": "event", "title": "Созвон", "due_local": "2026-10-09 13:00"}
+    snapshot = {"id": 7, "kind": "reminder", "title": "Созвон", "due_local": "2026-10-09 13:00"}
 
     out = await extract(client, settings, make_input(text="перенеси на 15:00", reply_item=snapshot))
 
     assert out.extraction.intent == "edit"
     assert out.extraction.edit.target is None
     assert out.extraction.edit.when.time == "15:00"
-    assert 'REPLYING TO ITEM {"id": 7, "kind": "event", "title": "Созвон"' in user_text(fake.chat_requests[0])
+    assert 'REPLYING TO ITEM {"id": 7, "kind": "reminder", "title": "Созвон"' in user_text(fake.chat_requests[0])
 
 
 async def test_reply_item_turns_a_saved_item_into_an_edit(fake, client, settings):
     fake.chat_json(
-        {"items": [{"kind": "task", "title": "Созвон", "when": {"text": "завтра в 10", "day": "+1", "time": "10:00"}}]}
+        {
+            "items": [
+                {"kind": "reminder", "title": "Созвон", "when": {"text": "завтра в 10", "day": "+1", "time": "10:00"}}
+            ]
+        }
     )
     out = await extract(client, settings, make_input(text="завтра в 10", reply_item={"id": 1, "title": "Созвон"}))
     assert out.extraction.intent == "edit"
@@ -348,7 +352,7 @@ async def test_message_text_never_reaches_info_logs(fake, client, settings, capl
 
 async def test_answer_query_plain_text(fake, client, settings, warsaw):
     fake.chat_ok("<think>ok</think>Завтра в 10:00 — **созвон** с Олегом.")
-    rows = [{"id": 1, "kind": "event", "title": "Созвон с Олегом", "due": "2026-10-07 10:00"}]
+    rows = [{"id": 1, "kind": "reminder", "title": "Созвон с Олегом", "due": "2026-10-07 10:00"}]
 
     answer = await answer_query(client, settings, "что у меня завтра?", rows, NOW, warsaw)
 

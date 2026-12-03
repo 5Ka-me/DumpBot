@@ -280,7 +280,7 @@ async def api(ctx: AppContext, static_dir: Path, frozen: FrozenClock) -> AsyncIt
 
 @pytest.fixture
 def make_items(sessionmaker: async_sessionmaker[AsyncSession]) -> Callable[..., Awaitable[list[CreatedItem]]]:
-    """``await make_items({"kind": "task", "title": "…", "when": {...}}, raw_id=…)`` -> committed CreatedItems."""
+    """``await make_items({"kind": "reminder", "title": "…", "when": {...}}, raw_id=…)`` -> committed CreatedItems."""
 
     async def _make(*specs: dict[str, Any], now: datetime = T0, raw_id: int | None = None) -> list[CreatedItem]:
         async with sessionmaker() as session:

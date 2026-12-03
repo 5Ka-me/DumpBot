@@ -64,6 +64,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import re
 from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
@@ -97,20 +98,21 @@ from dumpbot.bot import cards, sender, views
 from dumpbot.context import AppContext
 from dumpbot.db import meter
 from dumpbot.db.models import Item, Job, Occurrence, OnceKey, RawMessage, Reminder
-from dumpbot.domain import phrases, quiet, recurrence, timeresolve
+from dumpbot.domain import modes, phrases, quiet, recurrence, timeresolve
 from dumpbot.domain.fmt import fmt_date
 from dumpbot.domain.kinds import ACTIONABLE, SourceKind
 from dumpbot.domain.prefs import Prefs
 from dumpbot.dto import BudgetState, CardExtras, CreatedItem, PatchResult, Row
 from dumpbot.services import events as journal
+from dumpbot.services import german_jobs, query, undo, usage
 from dumpbot.services import items as items_svc
-from dumpbot.services import query, undo, usage
 from dumpbot.services.ingest import (
     APP_KEY,
     APP_SOURCE,
     ASK_KEY,
     CANDIDATES_KEY,
     EDIT_KEY,
+    MODE_KEY,
     NEW_ITEM_KEY,
     UNHEARD_KEY,
     rejected_transcript,
@@ -177,7 +179,7 @@ FAILED_EDIT_TEXT: Final = "😢 Не смог применить изменен�
 FAILED_SPLIT_TEXT: Final = "😢 Не смог разбить на шаги — попробуй ещё раз."
 SPLIT_WAIT_TEXT: Final = "✍ ИИ сейчас недоступен — разобью на шаги, как только получится."
 NO_STEPS_TEXT: Final = "🤷 Не вижу, на какие шаги это разбить."
-HAS_STEPS_TEXT: Final = "📋 У задачи уже есть шаги."
+HAS_STEPS_TEXT: Final = "📋 У напоминания уже есть шаги."
 CANT_SPLIT_TEXT: Final = "🤷 Эту запись не разбить на шаги: она уже закрыта, повторяется или сама — шаг."
 # Snapshot fields the "split" prompt gets (the task, not its bookkeeping).
 SPLIT_TASK_FIELDS: Final = ("kind", "title", "details", "tags", "due_local", "period", "someday")
@@ -210,6 +212,9 @@ class _Content:
     unheard: bool = False
     # Transcripts / link titles being stored meanwhile (``_gather`` with ``meanwhile``): awaited by ``_stored``.
     writes: list[asyncio.Task[None]] = field(default_factory=list)
+    # The owner's own words (texts, captions, transcripts) without the text read from a picture: what decides
+    # between "reminder" and the AI's own choice (``message_mode``). None: the same as ``text``.
+    own_text: str | None = None
 
     @property
     def empty(self) -> bool:
@@ -863,6 +868,7 @@ HANDLERS: dict[str, Handler] = {
     "clarify": handle_clarify,
     "edit_time": handle_edit_time,
     "split": handle_split,
+    **german_jobs.HANDLERS,
 }
 
 
@@ -875,6 +881,8 @@ async def on_dead(ctx: AppContext, job: Job) -> None:
         text = FAILED_EDIT_TEXT if job.kind in ("edit", "edit_time") else FAILED_MESSAGE_TEXT
         if job.kind == "split":
             text = FAILED_SPLIT_TEXT
+        elif job.kind.startswith("de_"):
+            text = "😢 Не получилось с немецким — попробуй ещё раз: /de"
         elif job.kind not in HANDLERS:
             text = f"😢 Не смог выполнить фоновую задачу «{views.esc(job.kind)}»."
         reply_to = raw.message_id if raw is not None else _opt_int((job.payload or {}).get("message_id"))
@@ -922,7 +930,7 @@ async def _process(
             )
         finally:
             await asyncio.gather(*content.writes, return_exceptions=True)
-        inp = _extract_input(content, primary, prefs, clarification=clarification, related=candidates)
+        inp = _extract_input(content, primary, prefs, clarification=clarification, related=candidates, raws=raws)
         out = await _extract(ctx, prefs, inp)
         await _dispatch(ctx, raws, content, out, prefs, replace=replace, related=[c["id"] for c in candidates])
     except AIUnavailable:
@@ -1642,7 +1650,7 @@ def _plain_content(raws: Sequence[RawMessage]) -> _Content:
     """What the raws carry without downloads, STT or AI: their texts, URLs and forward origin."""
     urls = list(dict.fromkeys(u for r in raws for u in (r.urls or [])))
     return _Content(
-        text=_join(*(r.text for r in raws)),
+        text=_join(*(_own_text(r) for r in raws)),
         source=_source_kind(raws, urls),
         urls=urls,
         forward_origin=next((r.forward_origin for r in raws if r.forward_origin), None),
@@ -1681,8 +1689,9 @@ async def _read(
     origin: dict[str, Any] | None = None
     rejected: list[RawMessage] = []
     for raw in raws:
-        if raw.text and raw.text.strip():
-            texts.append(raw.text.strip())
+        own = _own_text(raw)
+        if own.strip():
+            texts.append(own.strip())
         urls.extend(u for u in raw.urls or [] if u not in urls)
         origin = origin or raw.forward_origin
         if raw.content_type in VOICE_TYPES:
@@ -1696,6 +1705,7 @@ async def _read(
             image = await _image(ctx, raw, max_bytes=min(MAX_IMAGE_BYTES, room))
             if image is not None:
                 images.append(image)
+    own_text = "\n\n".join(texts)
     if not with_images and primary.image_text:
         texts.append(primary.image_text)
     force_query = any(r.force_query for r in raws)
@@ -1718,6 +1728,7 @@ async def _read(
         force_query=force_query,
         unheard=unheard,
         writes=writes,
+        own_text=own_text,
     )
 
 
@@ -1973,6 +1984,7 @@ def _extract_input(
     clarification: str | None = None,
     reply_item: dict[str, Any] | None = None,
     related: list[dict[str, Any]] | None = None,
+    raws: Sequence[RawMessage] | None = None,
 ) -> ExtractInput:
     return ExtractInput(
         text=content.text,
@@ -1986,7 +1998,35 @@ def _extract_input(
         reply_item=reply_item,
         clarification=clarification,
         related=related or [],
+        mode=message_mode(raws or [primary], content),
     )
+
+
+_URL_IN_TEXT: Final = re.compile(r"(?i)\S*(?:https?://|www\.)\S*")
+
+
+def _own_text(raw: RawMessage) -> str:
+    """The text of a raw as the AI gets it: mode hashtags cut, except in a forwarded post (they are its author's)."""
+    text = raw.text or ""
+    return text if raw.forward_origin else modes.strip_tags(text)
+
+
+def message_mode(raws: Sequence[RawMessage], content: _Content) -> str | None:
+    """The mode the message is processed in (docs/features/german.md §1): its stored mode when explicit (a hashtag, a
+    mode still on) or "dump"; the default "reminder" only for a message with the owner's own words. None (any kind,
+    as before the modes): a picture without a caption, a forwarded post or a bare link — a poster or a forwarded
+    invitation keeps its date — and a message saved before the modes."""
+    stored = [m for r in raws if isinstance(m := (r.raw_json or {}).get(MODE_KEY), dict)]
+    stored = [m for m in stored if m.get("mode") in ("reminder", "dump")]
+    if not stored:
+        return None
+    chosen = next((m for m in stored if m.get("explicit")), None)  # an album: the part with the hashtag decides
+    if chosen is not None or stored[0]["mode"] == "dump":
+        return str((chosen or stored[0])["mode"])
+    own = content.text if content.own_text is None else content.own_text
+    if content.forward_origin or not _URL_IN_TEXT.sub("", own).strip():
+        return None
+    return "reminder"
 
 
 def _needs_ai(raw: RawMessage) -> bool:

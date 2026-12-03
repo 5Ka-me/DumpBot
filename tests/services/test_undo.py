@@ -18,9 +18,9 @@ from dumpbot.ai.schemas import EditPatch, StepSpec
 from dumpbot.db.models import Item, Occurrence, RawMessage, Reminder
 from dumpbot.services import ingest, items, undo
 
-DAILY_9 = {"kind": "task", "title": "Зарядка", "rrule": "FREQ=DAILY", "when": {"time": "09:00"}}
-MEETING = {"kind": "event", "title": "Встреча с Олегом", "when": {"time": "15:00"}}
-TASK_17 = {"kind": "task", "title": "Написать документацию", "when": {"time": "17:00"}}
+DAILY_9 = {"kind": "reminder", "title": "Зарядка", "rrule": "FREQ=DAILY", "when": {"time": "09:00"}}
+MEETING = {"kind": "reminder", "title": "Встреча с Олегом", "when": {"time": "15:00"}}
+TASK_17 = {"kind": "reminder", "title": "Написать документацию", "when": {"time": "17:00"}}
 
 
 async def state(session, item_id: int) -> dict[str, Any]:
@@ -251,11 +251,11 @@ async def test_someday_and_back(session, make, edit, now):
 async def test_title_kind_tags_and_back(session, make, edit, now):
     [c] = await make({**TASK_17, "tags": ["работа"]}, now=now)
     await check_round_trip(session, edit, c.item.id, now, title="Дописать README", kind="idea", tags_add=["docs"])
-    assert (c.item.title, c.item.kind, c.item.tags) == ("Написать документацию", "task", ["работа"])
+    assert (c.item.title, c.item.kind, c.item.tags) == ("Написать документацию", "reminder", ["работа"])
 
 
 async def test_kind_without_a_time_drops_the_default_reminder_and_back(session, make, edit, now):
-    [c] = await make({"kind": "task", "title": "Подумать о докладе"}, now=now)  # 19:00 by default
+    [c] = await make({"kind": "reminder", "title": "Подумать о докладе"}, now=now)  # 19:00 by default
     await check_round_trip(session, edit, c.item.id, now, kind="idea")
 
 

@@ -215,19 +215,19 @@ def test_with_heard_puts_the_line_on_top(check_view):
 
 
 def test_item_card_shows_what_was_heard(prefs, at, make_item, make_occ, make_reminder, check_view, buttons):
-    item = make_item(kind="purchase", title="Купить наушники", tags=["электроника"])
+    item = make_item(kind="reminder", title="Купить наушники", tags=["электроника"])
     occ = make_occ(at(2026, 10, 6, 13, 0))
     extras = CardExtras(heard="Купить наушники в обед & <дёшево>")
     text, kb = check_view(
         views.item_card(item, occ, [make_reminder(occ)], prefs, at(2026, 10, 6, 10, 12), extras=extras)
     )
     assert lines(text) == [
-        "🛒 <b>Купить наушники</b>",
+        "📌 <b>Купить наушники</b>",
         "🔔 сегодня 13:00",
-        "🏷 Покупка · #электроника",
+        "🏷 Напоминание · #электроника",
         "🎤 «Купить наушники в обед &amp; &lt;дёшево&gt;»",
     ]
-    assert [t for t, _ in buttons(kb)] == ["✏️ Изменить", "🔕 Без напоминания", "🗑 Удалить"]
+    assert [t for t, _ in buttons(kb)] == ["✏️ Изменить", "🔕 Без напоминания", "🗑 Удалить", "🪄 Разбить на шаги"]
     plain, _ = views.item_card(item, occ, [], prefs, at(2026, 10, 6, 10, 12), extras=CardExtras())
     assert "🎤" not in plain
 

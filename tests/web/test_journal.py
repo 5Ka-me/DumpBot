@@ -28,7 +28,7 @@ def _summary(rows: list[Event]) -> list[tuple[Any, ...]]:
 
 
 async def test_calls_are_journaled_with_route_and_item(api, make_items, db) -> None:
-    [created] = await make_items({"kind": "task", "title": "Купить хлеб"})
+    [created] = await make_items({"kind": "reminder", "title": "Купить хлеб"})
     item_id = created.item.id
 
     assert (await api.get("/api/today")).status == 200

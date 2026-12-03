@@ -31,7 +31,7 @@ def labels(call: Any) -> list[str]:
 async def test_sleep_from_19_to_23_19(e2e: Any) -> None:
     text = "позвонить маме в 20"
     e2e.ai.script(
-        text, {"intent": "save", "items": [{"kind": "task", "title": "Позвонить маме", "when": {"time": "20:00"}}]}
+        text, {"intent": "save", "items": [{"kind": "reminder", "title": "Позвонить маме", "when": {"time": "20:00"}}]}
     )
     await e2e.card_for(e2e.tg.push_message(text))
     await e2e.idle()
@@ -103,6 +103,8 @@ async def test_voice_idea_shows_the_transcript_and_can_be_deleted(e2e: Any) -> N
         {"intent": "save", "items": [{"kind": "idea", "title": "Бот предлагает подзадачи"}]},
     )
     voice = {"file_id": "voice-1", "file_unique_id": "uv1", "duration": 3, "mime_type": "audio/ogg", "file_size": 260}
+    switch = e2e.tg.push_message("#св")  # the dump mode for the next 5 minutes (a voice note has no hashtags)
+    await e2e.card_for(switch)
     message_id = e2e.tg.push_message(voice=voice)
     msg = await e2e.card_for(message_id)
     await e2e.reaction(message_id, "👌")

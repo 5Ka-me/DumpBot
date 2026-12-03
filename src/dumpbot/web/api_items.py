@@ -22,7 +22,7 @@ from dumpbot.ai.schemas import PERIOD_RE, EditPatch, When
 from dumpbot.bot import cards, views
 from dumpbot.db.models import Item, Occurrence
 from dumpbot.domain.fmt import fmt_dt
-from dumpbot.domain.kinds import KINDS
+from dumpbot.domain.kinds import KINDS, normalize_kind
 from dumpbot.services import items, query
 from dumpbot.services.processor import CANT_SPLIT_TEXT, HAS_STEPS_TEXT, split_budget_block
 from dumpbot.web import serialize
@@ -185,8 +185,10 @@ def _item_edits(body: dict[str, Any]) -> dict[str, Any]:
     tags = body.get("tags", [])
     if not isinstance(tags, list) or len(tags) > TAGS_MAX or not all(isinstance(t, str) for t in tags):
         raise bad_request(f"Теги — список строк, не больше {TAGS_MAX}", "tags")
-    if "kind" in body and body["kind"] not in KINDS:
-        raise bad_request("Неизвестная категория", "kind")
+    if "kind" in body:
+        body["kind"] = normalize_kind(body["kind"]) if isinstance(body["kind"], str) else body["kind"]
+        if body["kind"] not in KINDS:
+            raise bad_request("Неизвестная категория", "kind")
     period = body.get("period", "someday")
     if not isinstance(period, str) or re.fullmatch(PERIOD_RE, period) is None:  # `$` alone lets "soon\n" through
         raise bad_request("Срок: this_week, next_week, this_month, next_month, ГГГГ-ММ, сезон, soon, someday", "period")

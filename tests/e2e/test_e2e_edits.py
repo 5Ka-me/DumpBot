@@ -25,8 +25,8 @@ def local(y: int, mo: int, d: int, h: int, mi: int = 0) -> datetime:
     return datetime(y, mo, d, h, mi, tzinfo=WARSAW).astimezone(UTC)
 
 
-def task(title: str, when: dict[str, Any] | None = None, kind: str = "task") -> dict[str, Any]:
-    item: dict[str, Any] = {"kind": kind, "title": title}
+def task(title: str, when: dict[str, Any] | None = None) -> dict[str, Any]:
+    item: dict[str, Any] = {"kind": "reminder", "title": title}
     if when is not None:
         item["when"] = when
     return {"intent": "save", "items": [item]}
@@ -90,7 +90,7 @@ async def test_close_by_description_and_undo(e2e: Any) -> None:
 
 
 async def test_past_tense_closes_the_open_task(e2e: Any) -> None:
-    await save(e2e, "купить молоко", task("Купить молоко", kind="purchase"))
+    await save(e2e, "купить молоко", task("Купить молоко"))
     milk = await e2e.item("Купить молоко")
 
     seen: list[str | None] = []

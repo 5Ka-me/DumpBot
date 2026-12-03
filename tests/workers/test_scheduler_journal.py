@@ -28,7 +28,7 @@ async def _events(db) -> list[Event]:
 
 
 async def test_a_sent_reminder_is_journaled(ctx, no_digests, make_items, t0, bot, frozen, local, db) -> None:
-    [created] = await make_items({"kind": "event", "title": "Созвон", "when": {"time": "10:55"}}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Созвон", "when": {"time": "10:55"}}, now=t0)
     [reminder] = created.reminders
     now = frozen.set(local(2026, 10, 6, 10, 58))
 
@@ -47,7 +47,7 @@ async def test_a_sent_reminder_is_journaled(ctx, no_digests, make_items, t0, bot
 
 
 async def test_a_reminder_held_over_quiet_hours_says_so(ctx, no_digests, make_items, t0, bot, sessionmaker, local, db):
-    [created] = await make_items({"kind": "event", "title": "Созвон", "when": {"time": "10:55"}}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Созвон", "when": {"time": "10:55"}}, now=t0)
     [reminder] = created.reminders
     async with sessionmaker() as session:  # due at 22:40, held until the end of quiet hours (08:00)
         stored = await session.get(Reminder, reminder.id)
@@ -62,7 +62,7 @@ async def test_a_reminder_held_over_quiet_hours_says_so(ctx, no_digests, make_it
 
 
 async def test_a_failed_send_is_not_journaled(ctx, no_digests, make_items, t0, bot, local, db) -> None:
-    await make_items({"kind": "event", "title": "Созвон", "when": {"time": "10:55"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Созвон", "when": {"time": "10:55"}}, now=t0)
     bot.fail("send_message", TelegramNetworkError(method=SendMessage(chat_id=OWNER, text="x"), message="timeout"))
     await Scheduler(ctx).tick(local(2026, 10, 6, 10, 55))
     assert await _events(db) == []
@@ -71,7 +71,7 @@ async def test_a_failed_send_is_not_journaled(ctx, no_digests, make_items, t0, b
 async def test_a_failed_journal_write_breaks_nothing(
     ctx, no_digests, make_items, t0, bot, local, get, monkeypatch, caplog
 ) -> None:
-    [created] = await make_items({"kind": "event", "title": "Созвон", "when": {"time": "10:55"}}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Созвон", "when": {"time": "10:55"}}, now=t0)
 
     async def broken(*args, **kwargs):
         raise RuntimeError("no events table")
@@ -86,9 +86,9 @@ async def test_a_failed_journal_write_breaks_nothing(
 
 async def test_every_line_of_the_morning_digest_is_journaled(ctx, set_prefs, make_items, t0, bot, local, db) -> None:
     await set_prefs(digest_evening_enabled=False)
-    [sport] = await make_items({"kind": "task", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
+    [sport] = await make_items({"kind": "reminder", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
     overdue_at = t0 - timedelta(days=2)
-    [late] = await make_items({"kind": "task", "title": "Отчёт", "when": {"time": "12:00"}}, now=overdue_at)
+    [late] = await make_items({"kind": "reminder", "title": "Отчёт", "when": {"time": "12:00"}}, now=overdue_at)
 
     await Scheduler(ctx).tick(local(2026, 10, 7, 9, 0))
 
@@ -105,8 +105,8 @@ async def test_the_evening_digest_journals_done_and_not_done(
 ) -> None:
     await set_prefs(digest_morning_enabled=False)
     done, call = await make_items(
-        {"kind": "task", "title": "Отчёт", "when": {"time": "12:00"}},
-        {"kind": "task", "title": "Звонок", "when": {"time": "14:00"}},
+        {"kind": "reminder", "title": "Отчёт", "when": {"time": "12:00"}},
+        {"kind": "reminder", "title": "Звонок", "when": {"time": "14:00"}},
         now=t0,
     )
     async with sessionmaker() as session:
@@ -129,8 +129,11 @@ async def test_an_empty_digest_journals_nothing(ctx, bot, local, db) -> None:
 @pytest.mark.parametrize(
     ("spec", "kb"),
     [
-        ({"kind": "task", "title": "Таблетки", "rrule": "FREQ=DAILY", "when": {"time": "10:55"}}, "series"),
-        ({"kind": "task", "title": "Отчёт", "when": {"text": "до пятницы", "day": "+0", "role": "deadline"}}, "span"),
+        ({"kind": "reminder", "title": "Таблетки", "rrule": "FREQ=DAILY", "when": {"time": "10:55"}}, "series"),
+        (
+            {"kind": "reminder", "title": "Отчёт", "when": {"text": "до пятницы", "day": "+0", "role": "deadline"}},
+            "span",
+        ),
     ],
 )
 async def test_the_journal_says_which_buttons_a_reminder_had(

@@ -370,7 +370,7 @@ def get(sessionmaker: async_sessionmaker[AsyncSession]) -> Callable[..., Awaitab
 
 @pytest.fixture
 def make_items(sessionmaker: async_sessionmaker[AsyncSession]) -> Callable[..., Awaitable[list[CreatedItem]]]:
-    """``await make_items({"kind": "task", "title": "…", "when": {...}}, now=…)`` -> committed CreatedItems."""
+    """``await make_items({"kind": "reminder", "title": "…", "when": {...}}, now=…)`` -> committed CreatedItems."""
 
     async def _make(*specs: dict[str, Any], now: datetime, prefs: Prefs | None = None) -> list[CreatedItem]:
         async with sessionmaker() as session:

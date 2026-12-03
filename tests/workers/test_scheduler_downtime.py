@@ -36,7 +36,7 @@ def texts(bot) -> list[str]:
 
 async def mom_at_20(make_items, t0):
     """An explicit 20:00 call (not automatic)."""
-    [created] = await make_items({"kind": "task", "title": "Позвонить маме", "when": {"time": "20:00"}}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Позвонить маме", "when": {"time": "20:00"}}, now=t0)
     return created
 
 
@@ -143,7 +143,7 @@ async def test_the_notice_names_the_last_exit_in_the_gap(ctx, sessionmaker, no_d
 
 
 async def test_an_old_exit_does_not_explain_a_gap(ctx, sessionmaker, no_digests, make_items, t0, bot, local) -> None:
-    await make_items({"kind": "event", "title": "Созвон", "when": {"time": "12:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Созвон", "when": {"time": "12:00"}}, now=t0)
     await _store_exit(sessionmaker, local(2026, 10, 5, 22, 0), "crash")  # a day before the gap
     scheduler = Scheduler(ctx)
     await scheduler.tick(local(2026, 10, 6, 10, 0))
@@ -152,7 +152,7 @@ async def test_an_old_exit_does_not_explain_a_gap(ctx, sessionmaker, no_digests,
 
 
 async def test_an_affected_gap_names_the_crash(ctx, sessionmaker, no_digests, make_items, t0, bot, local) -> None:
-    await make_items({"kind": "event", "title": "Созвон", "when": {"time": "12:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Созвон", "when": {"time": "12:00"}}, now=t0)
     scheduler = Scheduler(ctx)
     await scheduler.tick(local(2026, 10, 6, 10, 0))
     await _store_exit(sessionmaker, local(2026, 10, 6, 11, 0), "stall")
@@ -164,7 +164,7 @@ async def test_an_affected_gap_names_the_crash(ctx, sessionmaker, no_digests, ma
 
 
 async def test_a_short_gap_is_no_downtime(ctx, no_digests, make_items, t0, bot, local) -> None:
-    await make_items({"kind": "event", "title": "Созвон", "when": {"time": "10:05"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Созвон", "when": {"time": "10:05"}}, now=t0)
     scheduler = Scheduler(ctx)
     await scheduler.tick(local(2026, 10, 6, 10, 0))
     await scheduler.tick(local(2026, 10, 6, 10, 14))  # 14 min: under GAP_AFTER
@@ -176,7 +176,7 @@ async def test_a_short_gap_is_no_downtime(ctx, no_digests, make_items, t0, bot, 
 async def test_late_reminder_in_the_daytime_comes_at_once_with_sound(
     ctx, no_digests, make_items, t0, bot, local
 ) -> None:
-    await make_items({"kind": "event", "title": "Созвон", "when": {"time": "12:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Созвон", "when": {"time": "12:00"}}, now=t0)
     scheduler = Scheduler(ctx)
     await scheduler.tick(local(2026, 10, 6, 10, 0))
     await scheduler.tick(local(2026, 10, 6, 14, 0))
@@ -190,7 +190,7 @@ async def test_late_reminder_in_the_daytime_comes_at_once_with_sound(
 async def test_little_late_explicit_reminder_in_quiet_hours_is_not_held(
     ctx, no_digests, make_items, t0, bot, local, get
 ) -> None:
-    [train] = await make_items({"kind": "event", "title": "Поезд", "when": {"time": "23:10"}}, now=t0)
+    [train] = await make_items({"kind": "reminder", "title": "Поезд", "when": {"time": "23:10"}}, now=t0)
     scheduler = Scheduler(ctx)
     await scheduler.tick(local(2026, 10, 6, 22, 50))
     await scheduler.tick(local(2026, 10, 6, 23, 30))  # 20 min late: not more than 30
@@ -201,7 +201,7 @@ async def test_little_late_explicit_reminder_in_quiet_hours_is_not_held(
 
 
 async def test_too_old_reminders_are_counted_as_not_sent(ctx, no_digests, make_items, t0, bot, local, get) -> None:
-    [call] = await make_items({"kind": "event", "title": "Созвон", "when": {"time": "10:30"}}, now=t0)
+    [call] = await make_items({"kind": "reminder", "title": "Созвон", "when": {"time": "10:30"}}, now=t0)
     scheduler = Scheduler(ctx)
     await scheduler.tick(local(2026, 10, 6, 10, 0))
     await scheduler.tick(local(2026, 10, 6, 17, 0))  # 6 h 30 min late: beyond the grace
@@ -214,7 +214,7 @@ async def test_too_old_reminders_are_counted_as_not_sent(ctx, no_digests, make_i
 
 async def test_reminders_due_before_the_gap_do_not_count(ctx, no_digests, make_items, t0, bot, local, sessionmaker):
     """A reminder that was overdue already before the bot went down (it kept failing) is not the gap's doing."""
-    await make_items({"kind": "event", "title": "Созвон", "when": {"time": "10:30"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Созвон", "when": {"time": "10:30"}}, now=t0)
     bot.fail("send_message", network_error())
     scheduler = Scheduler(ctx)
     await scheduler.tick(local(2026, 10, 6, 10, 30))  # Telegram is down at 10:30
@@ -223,7 +223,7 @@ async def test_reminders_due_before_the_gap_do_not_count(ctx, no_digests, make_i
 
 
 async def test_the_notice_waits_until_telegram_takes_the_late_reminders(ctx, no_digests, make_items, t0, bot, local):
-    await make_items({"kind": "event", "title": "Созвон", "when": {"time": "12:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Созвон", "when": {"time": "12:00"}}, now=t0)
     scheduler = Scheduler(ctx)
     await scheduler.tick(local(2026, 10, 6, 10, 0))
     bot.fail("send_message", network_error())  # the network is not up yet after the wake-up
@@ -237,7 +237,7 @@ async def test_the_notice_waits_until_telegram_takes_the_late_reminders(ctx, no_
 
 
 async def test_a_failed_notice_is_sent_on_the_next_tick(ctx, no_digests, make_items, t0, bot, local):
-    await make_items({"kind": "event", "title": "Созвон", "when": {"time": "12:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Созвон", "when": {"time": "12:00"}}, now=t0)
     scheduler = Scheduler(ctx)
     await scheduler.tick(local(2026, 10, 6, 10, 0))
     original = bot.send_message
@@ -260,7 +260,7 @@ async def test_a_failed_notice_is_sent_on_the_next_tick(ctx, no_digests, make_it
 
 
 async def test_two_gaps_before_the_notice_make_one_notice(ctx, no_digests, make_items, t0, bot, local):
-    await make_items({"kind": "event", "title": "Созвон", "when": {"time": "12:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Созвон", "when": {"time": "12:00"}}, now=t0)
     scheduler = Scheduler(ctx)
     await scheduler.tick(local(2026, 10, 6, 10, 0))
     bot.fail("send_message", network_error(), network_error())  # the reminder fails, then the next try
@@ -305,7 +305,7 @@ async def test_first_tick_ever_and_a_garbled_stored_tick_are_no_downtime(ctx, no
 
 
 async def test_evening_digest_missed_overnight_goes_into_the_morning_digest(ctx, make_items, t0, bot, local, get):
-    await make_items({"kind": "task", "title": "Купить хлеб", "when": {"time": "18:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Купить хлеб", "when": {"time": "18:00"}}, now=t0)
     scheduler = Scheduler(ctx)
     await scheduler.tick(local(2026, 10, 6, 18, 0))  # the 18:00 reminder, on time
     assert len(bot.sent) == 1
@@ -329,7 +329,7 @@ async def test_evening_digest_missed_overnight_goes_into_the_morning_digest(ctx,
 
 
 async def test_evening_digest_is_sent_late_when_the_bot_wakes_before_quiet_hours(ctx, make_items, t0, bot, local):
-    await make_items({"kind": "task", "title": "Купить хлеб", "when": {"time": "18:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Купить хлеб", "when": {"time": "18:00"}}, now=t0)
     scheduler = Scheduler(ctx)
     await scheduler.tick(local(2026, 10, 6, 18, 0))
     await scheduler.tick(local(2026, 10, 6, 22, 0))  # 21:00 passed while down, but the window is still open
@@ -351,7 +351,7 @@ async def test_an_empty_missed_evening_digest_is_not_folded(ctx, bot, local, get
 
 async def test_without_a_morning_digest_the_notice_points_to_today(ctx, set_prefs, make_items, t0, bot, local, get):
     await set_prefs(digest_morning_enabled=False)
-    await make_items({"kind": "task", "title": "Купить хлеб", "when": {"time": "18:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Купить хлеб", "when": {"time": "18:00"}}, now=t0)
     scheduler = Scheduler(ctx)
     await scheduler.tick(local(2026, 10, 6, 18, 0))
     await scheduler.tick(local(2026, 10, 6, 23, 30))
@@ -363,7 +363,7 @@ async def test_without_a_morning_digest_the_notice_points_to_today(ctx, set_pref
 async def test_digest_window_in_quiet_hours_after_a_late_evening_time(ctx, set_prefs, make_items, t0, bot, local, get):
     """Evening digest at 22:30: the bot comes back at 23:10, inside its window but in quiet hours."""
     await set_prefs(digest_evening_time=time(22, 30))
-    await make_items({"kind": "task", "title": "Купить хлеб", "when": {"time": "18:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Купить хлеб", "when": {"time": "18:00"}}, now=t0)
     scheduler = Scheduler(ctx)
     await scheduler.tick(local(2026, 10, 6, 18, 0))
     await scheduler.tick(local(2026, 10, 6, 22, 0))  # 4 h gap: the 18:00 reminder was on time, nothing affected
@@ -378,7 +378,7 @@ async def test_digest_window_in_quiet_hours_after_a_late_evening_time(ctx, set_p
 async def test_a_morning_digest_lost_to_the_gap_is_named_in_the_notice(ctx, make_items, t0, bot, local) -> None:
     """Down 06:00-12:30: the 09:00 digest's window (09:00-12:00) closed meanwhile; no reminder fell into the gap."""
     _notice_after(ctx, 30)
-    await make_items({"kind": "task", "title": "Купить хлеб", "when": {"time": "15:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Купить хлеб", "when": {"time": "15:00"}}, now=t0)
     scheduler = Scheduler(ctx)
     await scheduler.tick(local(2026, 10, 6, 6, 0))
     await scheduler.tick(local(2026, 10, 6, 12, 30))
@@ -397,7 +397,7 @@ async def test_an_empty_morning_digest_is_not_lost(ctx, bot, local) -> None:
 
 
 async def test_a_morning_digest_sent_before_the_gap_is_not_lost(ctx, make_items, t0, bot, local) -> None:
-    await make_items({"kind": "task", "title": "Купить хлеб", "when": {"time": "15:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Купить хлеб", "when": {"time": "15:00"}}, now=t0)
     scheduler = Scheduler(ctx)
     await scheduler.tick(local(2026, 10, 6, 9, 0))  # the morning digest goes out on time
     assert len(bot.sent) == 1
@@ -458,7 +458,7 @@ async def test_a_fold_done_before_a_restart_is_still_reported(ctx, make_items, t
 
 async def test_overdue_items_alone_do_not_fold_the_missed_evening(ctx, make_items, t0, bot, local, get) -> None:
     yesterday = t0.replace(day=5)
-    await make_items({"kind": "task", "title": "Старое", "when": {"time": "18:00"}}, now=yesterday)
+    await make_items({"kind": "reminder", "title": "Старое", "when": {"time": "18:00"}}, now=yesterday)
     scheduler = Scheduler(ctx)
     await scheduler.tick(local(2026, 10, 6, 19, 0))
     await scheduler.tick(local(2026, 10, 6, 23, 19))  # nothing was due today: the evening had nothing to sum up
@@ -475,7 +475,7 @@ async def test_items_closed_from_their_held_reminder_count_in_yesterdays_summary
     ctx, make_items, t0, bot, local, get
 ) -> None:
     mom = await mom_at_20(make_items, t0)
-    await make_items({"kind": "task", "title": "Купить хлеб", "when": {"time": "20:30"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Купить хлеб", "when": {"time": "20:30"}}, now=t0)
     scheduler = Scheduler(ctx)
     await scheduler.tick(local(2026, 10, 6, 19, 0))
     await scheduler.tick(local(2026, 10, 6, 23, 19))  # both held until 08:00, the evening digest folded
@@ -538,8 +538,8 @@ def slow_sends(monkeypatch, bot, pace: FakePace, seconds: float) -> None:
 async def test_a_slow_tick_is_no_downtime(ctx, no_digests, make_items, t0, bot, local, pace, monkeypatch) -> None:
     before = t0.replace(hour=t0.hour - 1)
     for title in ("Раз", "Два", "Три"):
-        await make_items({"kind": "event", "title": title, "when": {"time": "10:00"}}, now=before)
-    await make_items({"kind": "event", "title": "Четыре", "when": {"time": "10:10"}}, now=before)
+        await make_items({"kind": "reminder", "title": title, "when": {"time": "10:00"}}, now=before)
+    await make_items({"kind": "reminder", "title": "Четыре", "when": {"time": "10:10"}}, now=before)
     slow_sends(monkeypatch, bot, pace, 6 * 60)  # flood control: 6 min per message
     scheduler = Scheduler(ctx)
 
@@ -555,8 +555,8 @@ async def test_a_process_frozen_during_a_tick_is_still_a_downtime(
     ctx, no_digests, make_items, t0, bot, local, pace, monkeypatch
 ) -> None:
     before = t0.replace(hour=t0.hour - 1)
-    await make_items({"kind": "event", "title": "Раз", "when": {"time": "10:00"}}, now=before)
-    await make_items({"kind": "event", "title": "Обед", "when": {"time": "12:00"}}, now=before)
+    await make_items({"kind": "reminder", "title": "Раз", "when": {"time": "10:00"}}, now=before)
+    await make_items({"kind": "reminder", "title": "Обед", "when": {"time": "12:00"}}, now=before)
     slow_sends(monkeypatch, bot, pace, 5 * 3600)  # the PC slept while the 10:00 reminder was being sent
     scheduler = Scheduler(ctx)
 

@@ -107,11 +107,11 @@ async def test_the_lexeme_query_matches_the_search_index_exactly(session):
 
 async def test_sharing_subject_keeps_ids_with_a_common_subject_word(session, make, now):
     [eat, headphones, case, ticket, flowers] = await make(
-        {"kind": "task", "title": "Покушать"},
-        {"kind": "purchase", "title": "Купить наушники"},
-        {"kind": "purchase", "title": "Чехол", "details": "для наушников Sony"},
-        {"kind": "task", "title": "Купить билет", "details": "напомнить завтра в 17"},
-        {"kind": "purchase", "title": "Цветы на 8 марта"},
+        {"kind": "reminder", "title": "Покушать"},
+        {"kind": "reminder", "title": "Купить наушники"},
+        {"kind": "reminder", "title": "Чехол", "details": "для наушников Sony"},
+        {"kind": "reminder", "title": "Купить билет", "details": "напомнить завтра в 17"},
+        {"kind": "reminder", "title": "Цветы на 8 марта"},
         now=now,
     )
     ids = [ticket.item.id, case.item.id, eat.item.id, headphones.item.id, flowers.item.id]
@@ -132,9 +132,9 @@ async def test_sharing_subject_keeps_ids_with_a_common_subject_word(session, mak
 async def _pair(session, make, now, old_title: str, new_title: str) -> tuple[bool, bool]:
     """The old item saved 5 days ago from a message with its title; is it a RELATED CANDIDATE of a message with the
     new title, and is the link written when the model names it?"""
-    [old] = await make({"kind": "task", "title": old_title}, now=now - timedelta(days=5), source_text=old_title)
+    [old] = await make({"kind": "reminder", "title": old_title}, now=now - timedelta(days=5), source_text=old_title)
     candidate = old.item.id in [r.item_id for r in await query.related_candidates(session, new_title, now)]
-    spec = {"kind": "task", "title": new_title, "related": [old.item.id]}
+    spec = {"kind": "reminder", "title": new_title, "related": [old.item.id]}
     await make(spec, now=now, source_text=new_title, related_allowed={old.item.id})
     links = (await session.execute(select(ItemLink.related_id))).scalars().all()
     return candidate, old.item.id in links
@@ -209,7 +209,7 @@ async def test_the_same_subject_is_brought_and_linked(session, make, now, old, n
 )
 async def test_courtesy_reminder_and_number_words_bring_no_candidates(session, make, now, message):
     [bread] = await make(
-        {"kind": "purchase", "title": "Купить хлеб"},
+        {"kind": "reminder", "title": "Купить хлеб"},
         now=now - timedelta(days=3),
         source_text="напомни пожалуйста, поставь напоминание: напоминай каждый час, глянь ещё, в семь, пятого числа, "
         "полвосьмого, без пятнадцати восемь, в половине девятого купить хлеб",
@@ -219,8 +219,8 @@ async def test_courtesy_reminder_and_number_words_bring_no_candidates(session, m
 
 async def test_a_link_brings_no_candidates_from_its_url(session, make, now):
     await make(
-        {"kind": "task", "title": "Настроить Telegram-бота"},
-        {"kind": "purchase", "title": "Ремешок для Apple Watch"},
+        {"kind": "reminder", "title": "Настроить Telegram-бота"},
+        {"kind": "reminder", "title": "Ремешок для Apple Watch"},
         {"kind": "link", "title": "Видео", "details": "https://www.youtube.com/watch?v=xyz"},
         now=now - timedelta(days=3),
     )

@@ -16,7 +16,7 @@ from dumpbot.domain.recurrence import localize
 from dumpbot.services import processor, undo
 from dumpbot.services.ingest import NEW_ITEM_KEY
 
-CALL = {"kind": "task", "title": "Позвонить в банк", "when": {"day": "+1", "time": "15:00"}}
+CALL = {"kind": "reminder", "title": "Позвонить в банк", "when": {"day": "+1", "time": "15:00"}}
 
 
 def buttons(call: dict) -> list[str]:
@@ -93,7 +93,7 @@ async def test_na_chas_is_one_pm(ctx, add_raw, fake_ai, bot, make_items, local, 
 async def test_a_snooze_reply_to_a_reminder_moves_that_instance(
     ctx, add_raw, fake_ai, bot, make_items, local, frozen, occurrences_of
 ) -> None:
-    daily = {"kind": "task", "title": "Таблетки", "rrule": "FREQ=DAILY", "when": {"time": "09:00"}}
+    daily = {"kind": "reminder", "title": "Таблетки", "rrule": "FREQ=DAILY", "when": {"time": "09:00"}}
     [created] = await make_items(daily, now=local(2026, 10, 6, 8, 0))
     frozen.set(local(2026, 10, 6, 9, 5))
     occ_id = created.occurrence.id
@@ -111,7 +111,7 @@ async def ctx_item(ctx, item_id: int) -> Item:
 
 
 async def test_quick_delete_and_done(ctx, add_raw, fake_ai, bot, make_items, t0, get) -> None:
-    first, second = await make_items(CALL, {"kind": "task", "title": "Купить хлеб"}, now=t0)
+    first, second = await make_items(CALL, {"kind": "reminder", "title": "Купить хлеб"}, now=t0)
     raw = await add_raw("удали", reply_item_id=first.item.id)
     await processor.handle_edit(ctx, {"raw_id": raw.id, "item_id": first.item.id})
     raw2 = await add_raw("Сделано.", reply_item_id=second.item.id)
@@ -147,7 +147,7 @@ async def test_a_question_reply_goes_to_the_ai(ctx, add_raw, fake_ai, bot, make_
 async def test_a_lone_delay_after_a_reminder_snoozes_it(
     ctx, add_raw, fake_ai, bot, make_items, local, frozen, sessionmaker, get, items_of_raw, occurrences_of, jobs_all
 ) -> None:
-    timed = {"kind": "task", "title": "Позвонить в банк", "when": {"time": "15:00"}}
+    timed = {"kind": "reminder", "title": "Позвонить в банк", "when": {"time": "15:00"}}
     [created] = await make_items(timed, now=local(2026, 10, 6, 10, 0))
     await _sent(sessionmaker, created.item.id, local(2026, 10, 6, 15, 0))
     frozen.set(local(2026, 10, 6, 15, 7))
@@ -185,12 +185,12 @@ async def test_a_lone_delay_after_a_reminder_snoozes_it(
 async def test_a_lone_delay_long_after_the_reminder_is_a_new_item(
     ctx, add_raw, fake_ai, bot, make_items, local, frozen, sessionmaker, items_of_raw
 ) -> None:
-    timed = {"kind": "task", "title": "Позвонить в банк", "when": {"time": "15:00"}}
+    timed = {"kind": "reminder", "title": "Позвонить в банк", "when": {"time": "15:00"}}
     [created] = await make_items(timed, now=local(2026, 10, 6, 10, 0))
     await _sent(sessionmaker, created.item.id, local(2026, 10, 6, 15, 0))
     frozen.set(local(2026, 10, 6, 15, 0) + processor.SNOOZE_BY_TEXT + timedelta(minutes=1))
     raw = await add_raw("через 5 минут")
-    fake_ai.push({"items": [{"kind": "task", "title": "Что-то", "when": {"in_min": 5}}]})
+    fake_ai.push({"items": [{"kind": "reminder", "title": "Что-то", "when": {"in_min": 5}}]})
     await processor.handle_message(ctx, {"raw_id": raw.id})
     assert len(fake_ai.inputs) == 1 and len(await items_of_raw(raw.id)) == 1
 
@@ -198,12 +198,12 @@ async def test_a_lone_delay_long_after_the_reminder_is_a_new_item(
 async def test_a_delay_with_content_or_a_reply_is_not_a_snooze(
     ctx, add_raw, fake_ai, bot, make_items, local, frozen, sessionmaker, items_of_raw
 ) -> None:
-    timed = {"kind": "task", "title": "Позвонить в банк", "when": {"time": "15:00"}}
+    timed = {"kind": "reminder", "title": "Позвонить в банк", "when": {"time": "15:00"}}
     [created] = await make_items(timed, now=local(2026, 10, 6, 10, 0))
     await _sent(sessionmaker, created.item.id, local(2026, 10, 6, 15, 0))
     frozen.set(local(2026, 10, 6, 15, 3))
     raw = await add_raw("через 5 минут позвонить маме")
-    fake_ai.push({"items": [{"kind": "task", "title": "Позвонить маме", "when": {"in_min": 5}}]})
+    fake_ai.push({"items": [{"kind": "reminder", "title": "Позвонить маме", "when": {"in_min": 5}}]})
     await processor.handle_message(ctx, {"raw_id": raw.id})
     assert [i.title for i in await items_of_raw(raw.id)] == ["Позвонить маме"]
 
@@ -226,7 +226,7 @@ async def test_a_time_answer_moves_the_asked_item(
     raw = await add_raw("завтра в 8 позвонить маме", message_id=720)
     fake_ai.push(
         {
-            "items": [{"kind": "task", "title": "Позвонить маме", "when": {"day": "+1", "time": "20:00"}}],
+            "items": [{"kind": "reminder", "title": "Позвонить маме", "when": {"day": "+1", "time": "20:00"}}],
             "ask": {"item": 0, "q": "В 8 утра или вечера?", "options": ["08:00", "20:00"]},
         }
     )
@@ -254,13 +254,13 @@ async def test_an_answer_that_is_not_a_time_reads_the_message_again(
     raw = await add_raw("в пятницу или субботу купить шины")
     fake_ai.push(
         {
-            "items": [{"kind": "task", "title": "Купить шины", "when": {"day": "FR"}}],
+            "items": [{"kind": "reminder", "title": "Купить шины", "when": {"day": "FR"}}],
             "ask": {"item": 0, "q": "Когда?", "options": ["в пятницу", "в субботу"]},
         }
     )
     await processor.handle_message(ctx, {"raw_id": raw.id})
     [first] = await items_of_raw(raw.id)
-    fake_ai.push({"items": [{"kind": "task", "title": "Купить шины", "when": {"day": "SA"}}]})
+    fake_ai.push({"items": [{"kind": "reminder", "title": "Купить шины", "when": {"day": "SA"}}]})
     await processor.handle_clarify(ctx, {"raw_id": raw.id, "option": 1})
     assert len(fake_ai.inputs) == 2
     [second] = await items_of_raw(raw.id)
@@ -275,14 +275,14 @@ async def test_a_duration_answer_is_no_time_and_reads_the_message_again(
     raw = await add_raw("завтра в 18 встреча, напомни заранее")
     fake_ai.push(
         {
-            "items": [{"kind": "event", "title": "Встреча", "when": {"day": "+1", "time": "18:00"}}],
+            "items": [{"kind": "reminder", "title": "Встреча", "when": {"day": "+1", "time": "18:00"}}],
             "ask": {"item": 0, "q": "За сколько напомнить?", "options": ["1 час", "30 минут"]},
         }
     )
     await processor.handle_message(ctx, {"raw_id": raw.id})
     [first] = await items_of_raw(raw.id)
     fake_ai.push(
-        {"items": [{"kind": "event", "title": "Встреча", "when": {"day": "+1", "time": "18:00"}, "lead": [60]}]}
+        {"items": [{"kind": "reminder", "title": "Встреча", "when": {"day": "+1", "time": "18:00"}, "lead": [60]}]}
     )
     await processor.handle_clarify(ctx, {"raw_id": raw.id, "option": 0})
     assert len(fake_ai.inputs) == 2  # read again by the AI, not moved to 01:00

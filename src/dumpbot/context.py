@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from dumpbot.ai.client import ChutesClient
     from dumpbot.ai.stt import RoutedSTT
     from dumpbot.db.models import RawMessage
+    from dumpbot.domain.modes import ModeState
 
 PREFS_FRESH_S: Final = 60.0  # how long ``recent_prefs`` trusts the prefs loaded last
 FRESH_RAWS_MAX: Final = 32
@@ -52,6 +53,9 @@ class AppContext:
     noticed: set[str] = field(default_factory=set, init=False, repr=False, compare=False)
     # Notices repeated at most once in a while, by ``once_keys`` prefix: when the next one is due (no lookup before).
     notice_due: dict[str, datetime] = field(default_factory=dict, init=False, repr=False, compare=False)
+    # The chat's mode (docs/features/german.md §1, ``services.modes``): the stored state once read.
+    mode_state: ModeState | None = field(default=None, init=False, repr=False, compare=False)
+    mode_loaded: bool = field(default=False, init=False, repr=False, compare=False)
 
     @cached_property
     def autocommit(self) -> async_sessionmaker[AsyncSession]:

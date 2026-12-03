@@ -16,7 +16,7 @@ from dumpbot.bot.cbdata import ItemCb, UndoCb
 from dumpbot.db.models import Item
 from dumpbot.services import processor, query
 
-HEADPHONES = {"items": [{"kind": "purchase", "title": "Купить наушники", "when": {"text": "в обед", "time": "lunch"}}]}
+HEADPHONES = {"items": [{"kind": "reminder", "title": "Купить наушники", "when": {"text": "в обед", "time": "lunch"}}]}
 
 
 def buttons(call: dict) -> list[tuple[str, str]]:
@@ -41,7 +41,7 @@ async def test_voice_card_shows_what_was_heard(ctx, add_voice, fake_ai, bot, bot
 
     [card] = bot.sent
     lines = card["text"].split("\n")
-    assert lines[:2] == ["🛒 <b>Купить наушники</b>", "🔔 сегодня 13:00"]
+    assert lines[:2] == ["📌 <b>Купить наушники</b>", "🔔 сегодня 13:00"]
     assert "🎤 «Купить наушники в обед»" in lines
     assert [m.purpose for m in await bot_messages()] == ["card"]
     assert bot.reactions == [(raw.message_id, "👌")]
@@ -111,7 +111,7 @@ async def test_voice_with_a_task_and_a_note_gets_only_the_card(ctx, add_voice, f
     fake_ai.push({"items": [*HEADPHONES["items"], {"kind": "note", "title": "Отпуск"}]})
     await processor.handle_message(ctx, {"raw_id": raw.id})
     [card] = bot.sent  # as before: the note just gets 👌
-    assert card["text"].startswith("🛒 <b>Купить наушники</b>")
+    assert card["text"].startswith("📌 <b>Купить наушники</b>")
     assert "🎤 «купить наушники в обед и заметка про отпуск»" in card["text"]
 
 
@@ -124,7 +124,7 @@ async def test_typed_idea_still_gets_only_a_reaction(ctx, add_raw, fake_ai, bot)
 
 
 async def test_voice_question_answer_shows_what_was_heard(ctx, add_voice, fake_ai, bot, make_items, t0) -> None:
-    await make_items({"kind": "task", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
     raw = await add_voice("что у меня завтра")
     fake_ai.push({"intent": "query", "query": {"range": "tomorrow", "answer": "list"}})
     await processor.handle_message(ctx, {"raw_id": raw.id})
@@ -138,7 +138,7 @@ async def test_voice_question_to_ask_back_shows_what_was_heard(ctx, add_voice, f
     raw = await add_voice("в восемь позвонить маме")
     fake_ai.push(
         {
-            "items": [{"kind": "task", "title": "Позвонить маме", "when": {"time": "08:00"}}],
+            "items": [{"kind": "reminder", "title": "Позвонить маме", "when": {"time": "08:00"}}],
             "ask": {"item": 0, "q": "В 8 утра или вечера?", "options": ["утра", "вечера"]},
         }
     )
@@ -148,7 +148,9 @@ async def test_voice_question_to_ask_back_shows_what_was_heard(ctx, add_voice, f
 
 
 async def test_voice_edit_by_description_shows_what_was_heard(ctx, add_voice, fake_ai, bot, make_items, t0, get):
-    [created] = await make_items({"kind": "task", "title": "Обновить документацию", "when": {"time": "17:00"}}, now=t0)
+    [created] = await make_items(
+        {"kind": "reminder", "title": "Обновить документацию", "when": {"time": "17:00"}}, now=t0
+    )
     raw = await add_voice("закрой задачу про документацию")
     fake_ai.push({"intent": "edit", "edit": {"target": "документацию", "action": "done"}})
     await processor.handle_message(ctx, {"raw_id": raw.id})
@@ -197,7 +199,7 @@ async def test_heard_of_an_album_joins_its_voice_parts(add_raw, sessionmaker) ->
 
 
 async def test_voice_split_of_a_typed_item_shows_what_was_heard(ctx, add_voice, fake_ai, bot, make_items, t0) -> None:
-    [created] = await make_items({"kind": "task", "title": "Переезд", "when": {"day": "+3"}}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Переезд", "when": {"day": "+3"}}, now=t0)
     raw = await add_voice("разбей на шаги", reply_item_id=created.item.id)
     fake_ai.push({"intent": "edit", "edit": {"action": "split"}})
     fake_ai.splits.append(["Упаковать вещи", "Отдать ключи"])
@@ -211,7 +213,7 @@ async def test_voice_split_of_an_item_from_an_older_voice_note_shows_the_new_tra
     ctx, add_voice, fake_ai, bot, items_of_raw
 ) -> None:
     first = await add_voice("переезд в субботу")
-    fake_ai.push({"items": [{"kind": "task", "title": "Переезд", "when": {"day": "SA"}}]})
+    fake_ai.push({"items": [{"kind": "reminder", "title": "Переезд", "when": {"day": "SA"}}]})
     await processor.handle_message(ctx, {"raw_id": first.id})
     [item] = await items_of_raw(first.id)
     bot.calls.clear()

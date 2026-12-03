@@ -24,7 +24,7 @@ def _digest(bot, head: str) -> dict:
 
 async def test_a_morning_digest_of_reminded_lines_is_silent(ctx, set_prefs, make_items, t0, bot, local, db) -> None:
     await set_prefs(digest_evening_enabled=False)
-    await make_items({"kind": "task", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
 
     await Scheduler(ctx).tick(local(2026, 10, 7, 9, 0))
 
@@ -38,7 +38,7 @@ async def test_a_failing_tone_check_sends_the_digest_audibly(
 ) -> None:
     """The silent / audible check is optional: when it fails the digest still goes out, with sound."""
     await set_prefs(digest_evening_enabled=False)
-    await make_items({"kind": "task", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
 
     async def broken(*args, **kwargs):
         raise RuntimeError("tone query failed")
@@ -54,8 +54,8 @@ async def test_a_failing_tone_check_sends_the_digest_audibly(
 
 async def test_an_overdue_line_makes_the_morning_digest_ring(ctx, set_prefs, make_items, t0, bot, local, db) -> None:
     await set_prefs(digest_evening_enabled=False)
-    await make_items({"kind": "task", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
-    await make_items({"kind": "task", "title": "Отчёт", "when": {"time": "12:00"}}, now=t0 - timedelta(days=2))
+    await make_items({"kind": "reminder", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Отчёт", "when": {"time": "12:00"}}, now=t0 - timedelta(days=2))
 
     await Scheduler(ctx).tick(local(2026, 10, 7, 9, 0))
 
@@ -67,7 +67,7 @@ async def test_a_line_without_its_own_reminder_makes_the_morning_digest_ring(
     ctx, set_prefs, make_items, t0, bot, sessionmaker, local, db
 ) -> None:
     await set_prefs(digest_evening_enabled=False)
-    [created] = await make_items({"kind": "task", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
     async with sessionmaker() as session:  # its reminder is for another day ("за день")
         for reminder in created.reminders:
             (await session.get(Reminder, reminder.id)).fire_at = local(2026, 10, 6, 19, 0)
@@ -84,8 +84,8 @@ async def test_an_evening_digest_of_delivered_reminders_is_silent(
 ) -> None:
     await set_prefs(digest_morning_enabled=False)
     done, _ = await make_items(
-        {"kind": "task", "title": "Отчёт", "when": {"time": "12:00"}},
-        {"kind": "task", "title": "Звонок", "when": {"time": "14:00"}},
+        {"kind": "reminder", "title": "Отчёт", "when": {"time": "12:00"}},
+        {"kind": "reminder", "title": "Звонок", "when": {"time": "14:00"}},
         now=t0,
     )
     async with sessionmaker() as session:
@@ -102,7 +102,7 @@ async def test_an_evening_digest_of_delivered_reminders_is_silent(
 
 async def test_a_missed_reminder_makes_the_evening_digest_ring(ctx, set_prefs, make_items, t0, bot, local, db) -> None:
     await set_prefs(digest_morning_enabled=False)
-    await make_items({"kind": "task", "title": "Звонок", "when": {"time": "12:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Звонок", "when": {"time": "12:00"}}, now=t0)
 
     await Scheduler(ctx).tick(local(2026, 10, 6, 21, 0))  # the bot slept: the 12:00 reminder never came
 
@@ -113,7 +113,7 @@ async def test_a_missed_reminder_makes_the_evening_digest_ring(ctx, set_prefs, m
 
 async def test_a_span_makes_the_morning_digest_ring(session, make_items, t0) -> None:
     await make_items(
-        {"kind": "task", "title": "Карта", "when": {"text": "на этой неделе", "period": "this_week"}}, now=t0
+        {"kind": "reminder", "title": "Карта", "when": {"text": "на этой неделе", "period": "this_week"}}, now=t0
     )
     data = await digest.build_digest(session, "morning", Prefs(), t0)
     assert data is not None and [r.title for r in data.agenda.period_items] == ["Карта"]
@@ -121,7 +121,7 @@ async def test_a_span_makes_the_morning_digest_ring(session, make_items, t0) -> 
 
 
 async def test_a_folded_yesterday_makes_the_morning_digest_ring(session, make_items, t0, local) -> None:
-    [done] = await make_items({"kind": "task", "title": "Отчёт", "when": {"time": "12:00"}}, now=t0)
+    [done] = await make_items({"kind": "reminder", "title": "Отчёт", "when": {"time": "12:00"}}, now=t0)
     await items.mark_done(session, done.occurrence.id, local(2026, 10, 6, 12, 5), Prefs())
     session.add(OnceKey(key=digest.folded_key(date(2026, 10, 6))))
     await session.commit()
@@ -132,7 +132,7 @@ async def test_a_folded_yesterday_makes_the_morning_digest_ring(session, make_it
 
 
 async def test_tone_of_an_evening_with_nothing_open_is_silent(session, make_items, t0, local) -> None:
-    [created] = await make_items({"kind": "task", "title": "Сделал", "when": {"time": "12:00"}}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Сделал", "when": {"time": "12:00"}}, now=t0)
     await items.mark_done(session, created.occurrence.id, t0, Prefs())
     await session.commit()
     data = await digest.build_digest(session, "evening", Prefs(), local(2026, 10, 6, 21, 0))

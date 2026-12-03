@@ -30,7 +30,7 @@ def wall(dt: datetime) -> str:
 async def test_d17_with_december_in_the_phrase_is_december_17(e2e: Any) -> None:
     e2e.clock.set(local(2026, 11, 17, 13, 20))
     when = {"text": "17 декабря", "day": "d17", "role": "event"}  # what the model really sent
-    e2e.ai.script(TEXT, {"intent": "save", "items": [{"kind": "task", "title": TITLE, "when": when}]})
+    e2e.ai.script(TEXT, {"intent": "save", "items": [{"kind": "reminder", "title": TITLE, "when": when}]})
     card = await e2e.card_for(e2e.tg.push_message(TEXT))
     assert "17 дек" in card.text
     assert "сегодня" not in card.text
@@ -42,7 +42,7 @@ async def test_d17_with_december_in_the_phrase_is_december_17(e2e: Any) -> None:
 async def test_moving_to_17_december_through_the_time_button_needs_no_ai(e2e: Any) -> None:
     e2e.clock.set(local(2026, 11, 17, 13, 20))
     when = {"text": "сегодня", "day": "+0"}  # where the live item ended up
-    e2e.ai.script(TEXT, {"intent": "save", "items": [{"kind": "task", "title": TITLE, "when": when}]})
+    e2e.ai.script(TEXT, {"intent": "save", "items": [{"kind": "reminder", "title": TITLE, "when": when}]})
     card = await e2e.card_for(e2e.tg.push_message(TEXT))
     item = await e2e.item(TITLE)
     [occ] = await e2e.occurrences(item.id)

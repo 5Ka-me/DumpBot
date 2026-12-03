@@ -22,7 +22,7 @@ CLOSED = "🎉 Все шаги выполнены — «Переезд» зак�
 
 
 async def checklist(seed, *steps: dict, title: str = "Переезд") -> tuple[CreatedItem, list[Item]]:
-    spec = {"kind": "task", "title": title, "when": {"text": "в субботу", "day": "SA"}, "steps": list(steps)}
+    spec = {"kind": "reminder", "title": title, "when": {"text": "в субботу", "day": "SA"}, "steps": list(steps)}
     async with seed.sessionmaker() as s:
         [created] = await items.create_items(
             s,
@@ -183,13 +183,13 @@ async def test_split_button_of_an_item_with_steps_or_a_series(feed, updates, see
     await feed(updates.callback(ItemCb(a="split", id=parent.item.id), message_id=900))
     series = await seed.item("Зарядка", rrule="FREQ=DAILY", timed=False)
     await feed(updates.callback(ItemCb(a="split", id=series.item.id), message_id=901))
-    assert tg.toasts == ["У задачи уже есть шаги", "Эту запись не разбить на шаги"]
+    assert tg.toasts == ["У напоминания уже есть шаги", "Эту запись не разбить на шаги"]
     assert len(tg.edits) == 2 and await seed.jobs() == []
 
 
 async def test_related_button_sends_the_related_cards(feed, updates, seed, tg) -> None:
-    old = await seed.item("Купить наушники Sony", kind="purchase", timed=False)
-    new = await seed.item("Купить чехол", kind="purchase", timed=False)
+    old = await seed.item("Купить наушники Sony", kind="reminder", timed=False)
+    new = await seed.item("Купить чехол", kind="reminder", timed=False)
     await feed(updates.callback(ItemCb(a="rel", id=new.item.id), message_id=900))
     assert tg.toasts == ["Похожих записей нет"] and tg.texts == []
 
@@ -200,7 +200,7 @@ async def test_related_button_sends_the_related_cards(feed, updates, seed, tg) -
     await feed(updates.callback(ItemCb(a="rel", id=new.item.id), message_id=900))
     assert tg.toasts == ["🔗 Похожих записей: 1"]
     [sent] = tg.sent
-    assert sent.text.startswith("🛒 <b>Купить наушники Sony</b>") and "🔗 похоже на: «Купить чехол»" in sent.text
+    assert sent.text.startswith("📌 <b>Купить наушники Sony</b>") and "🔗 похоже на: «Купить чехол»" in sent.text
     assert sent.reply_parameters.message_id == 900
     async with seed.sessionmaker() as s:
         records = (await s.scalars(select(BotMessage).where(BotMessage.item_id == old.item.id))).all()

@@ -92,7 +92,7 @@ async def test_raising_the_budget_releases_deferred_jobs(api, sessionmaker, froz
 
 
 async def test_ask_returns_rows_and_a_prose_answer(api, fake_ai, make_items, db) -> None:
-    [milk] = await make_items({"kind": "purchase", "title": "Купить молоко"})
+    [milk] = await make_items({"kind": "reminder", "title": "Купить молоко"})
     fake_ai.push({"intent": "query", "query": {"text": "купить", "answer": "summary"}})
     fake_ai.answers.append("Надо купить молоко.")
     reply = await api.post("/api/ask", {"question": "?что купить"})
@@ -138,3 +138,16 @@ async def test_ask_with_an_exhausted_budget(api, fake_ai, bot) -> None:
     reply = await api.post("/api/ask", {"question": "что завтра?"})
     assert (reply.status, reply.data["error"]["code"]) == (402, "budget_exhausted")
     assert fake_ai.inputs == []
+
+
+async def test_german_exercise_times(api) -> None:
+    prefs = (await api.get("/api/settings")).data["prefs"]
+    assert prefs["de_times"] == ["09:30", "13:00", "19:00"] and prefs["de_enabled"] is False
+    reply = await api.patch("/api/settings", {"de_times": ["19:00", "8.15", "19:00"], "de_level": 3})
+    assert reply.status == 200, reply.data
+    assert reply.data["prefs"]["de_times"] == ["08:15", "19:00"] and reply.data["prefs"]["de_level"] == 3
+    for body in ({"de_times": "09:30"}, {"de_times": ["25:00"]}, {"de_times": [930]}):
+        reply = await api.patch("/api/settings", body)
+        assert reply.status == 400, body
+        assert reply.data["error"]["field"] == "de_times", body
+    assert (await api.patch("/api/settings", {"de_level": 6})).status == 400

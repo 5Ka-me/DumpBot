@@ -28,7 +28,7 @@ TOKEN = f"{BOT_ID}:TEST-token"
 EXTRACTION = {
     "intent": "save",
     "items": [
-        {"kind": "task", "title": "Купить молоко", "when": {"text": "завтра в 10", "day": "+1", "time": "10:00"}}
+        {"kind": "reminder", "title": "Купить молоко", "when": {"text": "завтра в 10", "day": "+1", "time": "10:00"}}
     ],
 }
 

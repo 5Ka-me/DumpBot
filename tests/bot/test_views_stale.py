@@ -99,7 +99,7 @@ def test_the_weekly_review(check_view, buttons, make_row, now, at) -> None:
         "🔕 <b>Напоминания без ответа</b>",
         "3. чт 8 окт 12:00 · 📌 Позвонить &lt;Пете&gt;",
         "",
-        "📋 <b>Задачи без даты</b>",
+        "📋 <b>Без даты</b>",
         "4. 📌 Починить кран",
     ]
     assert buttons(kb) == [

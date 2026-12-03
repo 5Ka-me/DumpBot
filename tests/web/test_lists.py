@@ -32,17 +32,17 @@ async def test_me(api) -> None:
     data = reply.data
     assert data["tz"] == "Europe/Warsaw"
     assert data["now"] == "2026-10-06T08:00:00Z" and data["today"] == "2026-10-06"
-    assert {"kind": "task", "label": "Задача", "emoji": "📌"} in data["kinds"]
-    assert len(data["kinds"]) == 9
+    assert {"kind": "reminder", "label": "Напоминание", "emoji": "📌"} in data["kinds"]
+    assert len(data["kinds"]) == 7
     assert data["local_stt"] is False
     assert reply.headers["Cache-Control"] == "no-store"
     assert reply.headers["X-Content-Type-Options"] == "nosniff"
 
 
 async def test_today(api, make_items) -> None:
-    [today] = await make_items({"kind": "task", "title": "Созвон", "when": TODAY_15})
-    [week] = await make_items({"kind": "task", "title": "Посмотреть Raspberry Pi", "when": {"period": "this_week"}})
-    await make_items({"kind": "task", "title": "Завтрашнее", "when": TOMORROW_13})
+    [today] = await make_items({"kind": "reminder", "title": "Созвон", "when": TODAY_15})
+    [week] = await make_items({"kind": "reminder", "title": "Посмотреть Raspberry Pi", "when": {"period": "this_week"}})
+    await make_items({"kind": "reminder", "title": "Завтрашнее", "when": TOMORROW_13})
 
     data = (await api.get("/api/today")).data
 
@@ -50,7 +50,7 @@ async def test_today(api, make_items) -> None:
     [row] = data["open"]
     assert row["id"] == today.item.id and row["title"] == "Созвон"
     assert row["due_at"] == "2026-10-06T13:00:00Z" and row["when_text"] == "сегодня 15:00"
-    assert row["kind"] == "task" and row["status"] == "open" and row["occ_status"] == "open"
+    assert row["kind"] == "reminder" and row["status"] == "open" and row["occ_status"] == "open"
     assert row["images"] == 0 and row["period"] is None and row["someday"] is False
     [period_row] = data["period_items"]
     assert period_row["id"] == week.item.id
@@ -64,10 +64,15 @@ async def test_today(api, make_items) -> None:
 
 
 async def test_tasks_someday_recurring(api, make_items) -> None:
-    [task] = await make_items({"kind": "task", "title": "Купить молоко"})
+    [task] = await make_items({"kind": "reminder", "title": "Купить молоко"})
     [idea] = await make_items({"kind": "idea", "title": "Выучить испанский", "when": {"period": "someday"}})
     [series] = await make_items(
-        {"kind": "task", "title": "Планёрка", "when": {"text": "в 9", "time": "09:00"}, "rrule": "FREQ=WEEKLY;BYDAY=MO"}
+        {
+            "kind": "reminder",
+            "title": "Планёрка",
+            "when": {"text": "в 9", "time": "09:00"},
+            "rrule": "FREQ=WEEKLY;BYDAY=MO",
+        }
     )
 
     tasks = (await api.get("/api/tasks")).data["rows"]
@@ -85,12 +90,14 @@ async def test_move_not_done_to_tomorrow(api, make_items, db, ctx) -> None:
     """«📅 Перенести невыполненное на завтра» (the evening digest's button) on «Сегодня», Tue 10:00: what is already
     due today and the overdue go to Wednesday at their own time; the 15:00 still ahead stays."""
     [call] = await make_items(
-        {"kind": "task", "title": "Позвонить", "when": {"text": "в 9", "day": "+0", "time": "09:00"}}, now=local(6, 8)
+        {"kind": "reminder", "title": "Позвонить", "when": {"text": "в 9", "day": "+0", "time": "09:00"}},
+        now=local(6, 8),
     )
     [late] = await make_items(
-        {"kind": "task", "title": "Вчерашнее", "when": {"text": "в 12", "day": "+0", "time": "12:00"}}, now=local(5, 8)
+        {"kind": "reminder", "title": "Вчерашнее", "when": {"text": "в 12", "day": "+0", "time": "12:00"}},
+        now=local(5, 8),
     )
-    [ahead] = await make_items({"kind": "task", "title": "Созвон", "when": TODAY_15})
+    [ahead] = await make_items({"kind": "reminder", "title": "Созвон", "when": TODAY_15})
     ctx.scheduler_wakeup.clear()
 
     reply = await api.post("/api/today/move", {})
@@ -124,7 +131,9 @@ async def test_move_not_done_validation(api) -> None:
 
 
 async def test_week_has_seven_days(api, make_items) -> None:
-    await make_items({"kind": "event", "title": "Стрижка", "when": {"text": "в пятницу", "day": "FR", "time": "18:00"}})
+    await make_items(
+        {"kind": "reminder", "title": "Стрижка", "when": {"text": "в пятницу", "day": "FR", "time": "18:00"}}
+    )
     days = (await api.get("/api/week")).data["days"]
     assert [d["day"] for d in days] == [f"2026-10-{d:02d}" for d in range(6, 13)]
     friday = days[3]
@@ -157,7 +166,7 @@ async def test_feed_cursor_keeps_items_saved_at_the_same_moment(api, make_items)
 
 async def test_feed_filters(api, make_items, frozen, sessionmaker) -> None:
     [headphones] = await make_items(
-        {"kind": "purchase", "title": "Купить наушники Sony", "tags": ["электроника"]},
+        {"kind": "reminder", "title": "Купить наушники Sony", "tags": ["электроника"]},
         now=frozen.now - timedelta(days=3),
     )
     [idea] = await make_items({"kind": "idea", "title": "Подкаст про наушники", "tags": ["идеи"]})
@@ -175,7 +184,8 @@ async def test_feed_filters(api, make_items, frozen, sessionmaker) -> None:
     assert await ids("") == [idea.item.id, headphones.item.id]
     assert await ids("q=наушники") == [idea.item.id, headphones.item.id]
     assert await ids("q=sony") == [headphones.item.id]
-    assert await ids("kinds=purchase,task") == [headphones.item.id]
+    assert await ids("kinds=reminder") == [headphones.item.id]
+    assert await ids("kinds=purchase,task") == [headphones.item.id]  # an older Mini App: the merged kinds
     assert await ids("tags=%23Электроника") == [headphones.item.id]
     assert await ids("status=done") == [idea.item.id]
     assert await ids("status=open") == [headphones.item.id]

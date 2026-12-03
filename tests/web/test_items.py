@@ -14,7 +14,7 @@ from dumpbot.domain.prefs import Prefs
 from dumpbot.services import items
 
 TOMORROW_13 = {"text": "завтра в 13", "day": "+1", "time": "13:00"}
-DAILY_9 = {"kind": "task", "title": "таблетки", "when": {"text": "в 9", "time": "09:00"}, "rrule": "FREQ=DAILY"}
+DAILY_9 = {"kind": "reminder", "title": "таблетки", "when": {"text": "в 9", "time": "09:00"}, "rrule": "FREQ=DAILY"}
 WARSAW = ZoneInfo("Europe/Warsaw")
 
 
@@ -34,7 +34,7 @@ async def item_of(db, item_id: int) -> Item:
 async def test_detail_of_a_timed_task(api, make_items) -> None:
     [created] = await make_items(
         {
-            "kind": "task",
+            "kind": "reminder",
             "title": "Купить наушники",
             "details": "Sony XM5",
             "tags": ["электроника"],
@@ -44,7 +44,7 @@ async def test_detail_of_a_timed_task(api, make_items) -> None:
     reply = await api.get(f"/api/items/{created.item.id}")
     assert reply.status == 200
     item = reply.data
-    assert item["id"] == created.item.id and item["kind"] == "task" and item["title"] == "Купить наушники"
+    assert item["id"] == created.item.id and item["kind"] == "reminder" and item["title"] == "Купить наушники"
     assert item["details"] == "Sony XM5" and item["tags"] == ["электроника"] and item["status"] == "open"
     assert item["occurrence"]["due_at"] == "2026-10-07T11:00:00Z"
     assert item["occurrence"]["due_local"] == "2026-10-07T13:00"
@@ -119,30 +119,36 @@ async def test_patch_fields(api, make_items, db) -> None:
     [created] = await make_items({"kind": "idea", "title": "Идея"})
     reply = await api.patch(
         f"/api/items/{created.item.id}",
-        {"title": "  Новая   идея ", "details": "подробно", "tags": ["#Важное", "дом"], "kind": "task"},
+        {"title": "  Новая   идея ", "details": "подробно", "tags": ["#Важное", "дом"], "kind": "reminder"},
     )
     assert reply.status == 200, reply.data
     assert reply.data["message"] == "✅ Сохранено"
     item = reply.data["item"]
     assert item["title"] == "Новая идея" and item["details"] == "подробно" and item["tags"] == ["важное", "дом"]
-    assert item["kind"] == "task"
-    # An idea that became a task gets the default 19:00 reminder, like the bot's category menu.
+    assert item["kind"] == "reminder"
+    # An idea that became a reminder gets the default 19:00 reminder, like the bot's category menu.
     assert item["occurrence"]["precision"] == "default" and item["occurrence"]["due_local"] == "2026-10-06T19:00"
 
     reply = await api.patch(f"/api/items/{created.item.id}", {"details": None})
     assert reply.data["item"]["details"] is None
 
+    # An older Mini App still sends the merged kinds: task / event / purchase are all a reminder now.
+    assert (await api.patch(f"/api/items/{created.item.id}", {"kind": "note"})).data["item"]["kind"] == "note"
+    reply = await api.patch(f"/api/items/{created.item.id}", {"kind": "purchase"})
+    assert reply.status == 200, reply.data
+    assert reply.data["item"]["kind"] == "reminder"
+
 
 async def test_patch_lead_is_gone(api, make_items) -> None:
     # "напомнить за" was removed (2026-10-07): the item's time is its notification time.
-    [created] = await make_items({"kind": "task", "title": "Созвон", "when": TOMORROW_13})
+    [created] = await make_items({"kind": "reminder", "title": "Созвон", "when": TOMORROW_13})
     for lead in ([30], None):
         reply = await api.patch(f"/api/items/{created.item.id}", {"lead": lead})
         assert (reply.status, reply.data["error"]["field"]) == (400, "lead")
 
 
 async def test_patch_period_and_someday(api, make_items) -> None:
-    [created] = await make_items({"kind": "task", "title": "Шины", "when": TOMORROW_13})
+    [created] = await make_items({"kind": "reminder", "title": "Шины", "when": TOMORROW_13})
     path = f"/api/items/{created.item.id}"
     item = (await api.patch(path, {"period": "next_week"})).data["item"]
     assert item["period"]["kind"] == "week" and item["period"]["label"] == "на следующей неделе"
@@ -163,7 +169,7 @@ async def test_period_chip_on_a_deadline_item_sets_the_span(api, make_items) -> 
     """«Сдать отчёт до пятницы» → chip «на следующей неделе»: that span (🗓, its reminders, the digest section), as
     the bot's reply «перенеси на следующую неделю» does, not «⏳ до пт 16 окт»."""
     deadline = {"text": "до пятницы", "day": "FR", "role": "deadline"}
-    [created] = await make_items({"kind": "task", "title": "Сдать отчёт", "when": deadline})
+    [created] = await make_items({"kind": "reminder", "title": "Сдать отчёт", "when": deadline})
     path = f"/api/items/{created.item.id}"
     assert (await api.get(path)).data["role"] == "deadline"
 
@@ -174,7 +180,7 @@ async def test_period_chip_on_a_deadline_item_sets_the_span(api, make_items) -> 
 
 
 async def test_patch_validation(api, make_items) -> None:
-    [created] = await make_items({"kind": "task", "title": "Задача"})
+    [created] = await make_items({"kind": "reminder", "title": "Задача"})
     path = f"/api/items/{created.item.id}"
     for body, field in [
         ({"title": "   "}, "title"),
@@ -209,7 +215,7 @@ async def test_patch_validation(api, make_items) -> None:
 
 
 async def test_when_from_the_picker(api, make_items) -> None:
-    [created] = await make_items({"kind": "task", "title": "Созвон", "when": TOMORROW_13})
+    [created] = await make_items({"kind": "reminder", "title": "Созвон", "when": TOMORROW_13})
     path = f"/api/items/{created.item.id}/when"
     reply = await api.post(path, {"due_local": "2026-10-09T15:30"})
     assert reply.status == 200 and reply.data["message"] == "🕒 Время изменено"
@@ -237,7 +243,7 @@ async def test_when_from_the_picker(api, make_items) -> None:
 
 
 async def test_when_by_text_runs_the_edit_time_job(api, make_items, fake_ai, run_jobs, jobs_all, bot) -> None:
-    [created] = await make_items({"kind": "task", "title": "Созвон", "when": TOMORROW_13})
+    [created] = await make_items({"kind": "reminder", "title": "Созвон", "when": TOMORROW_13})
     reply = await api.post(f"/api/items/{created.item.id}/when", {"text": "в пятницу часов в 6 вечера"})
     assert reply.status == 202 and reply.data["pending"] is False
     job_id = reply.data["job_id"]
@@ -260,7 +266,7 @@ async def test_when_by_text_runs_the_edit_time_job(api, make_items, fake_ai, run
 
 
 async def test_when_by_text_the_code_reads_itself_needs_no_ai(api, make_items, fake_ai, run_jobs, bot) -> None:
-    [created] = await make_items({"kind": "task", "title": "Созвон", "when": TOMORROW_13})
+    [created] = await make_items({"kind": "reminder", "title": "Созвон", "when": TOMORROW_13})
     job_id = (await api.post(f"/api/items/{created.item.id}/when", {"text": "17 декабря в 18:00"})).data["job_id"]
     assert await run_jobs() == 1
     assert (await api.get(f"/api/jobs/{job_id}")).data["result"]["ok"] is True
@@ -270,7 +276,7 @@ async def test_when_by_text_the_code_reads_itself_needs_no_ai(api, make_items, f
 
 
 async def test_when_by_text_not_understood(api, make_items, fake_ai, run_jobs, bot) -> None:
-    [created] = await make_items({"kind": "task", "title": "Созвон", "when": TOMORROW_13})
+    [created] = await make_items({"kind": "reminder", "title": "Созвон", "when": TOMORROW_13})
     job_id = (await api.post(f"/api/items/{created.item.id}/when", {"text": "когда удобно"})).data["job_id"]
     fake_ai.push({"intent": "edit", "edit": {"title": "Созвон"}})
     await run_jobs()
@@ -284,7 +290,7 @@ async def test_when_by_text_not_understood(api, make_items, fake_ai, run_jobs, b
 
 
 async def test_done_and_undone(api, make_items, ctx) -> None:
-    [created] = await make_items({"kind": "task", "title": "Купить молоко", "when": TOMORROW_13})
+    [created] = await make_items({"kind": "reminder", "title": "Купить молоко", "when": TOMORROW_13})
     path = f"/api/items/{created.item.id}"
     ctx.scheduler_wakeup.clear()
     reply = await api.post(f"{path}/done")
@@ -298,7 +304,7 @@ async def test_done_and_undone(api, make_items, ctx) -> None:
 
 async def test_done_of_a_series_names_the_next_time(api, make_items) -> None:
     [created] = await make_items(
-        {"kind": "task", "title": "Зарядка", "when": {"text": "в 9", "time": "09:00"}, "rrule": "FREQ=DAILY"}
+        {"kind": "reminder", "title": "Зарядка", "when": {"text": "в 9", "time": "09:00"}, "rrule": "FREQ=DAILY"}
     )
     reply = await api.post(f"/api/items/{created.item.id}/done")
     assert reply.data["message"] == "✅ Готово · следующий раз чт 8 окт 09:00"
@@ -382,8 +388,8 @@ async def test_undone_of_a_row_reopens_that_occurrence(api, make_items, frozen, 
 
 async def test_occurrence_id_must_be_the_items_own(api, make_items, db) -> None:
     [first, second] = await make_items(
-        {"kind": "task", "title": "Купить молоко", "when": TOMORROW_13},
-        {"kind": "task", "title": "Позвонить", "when": TOMORROW_13},
+        {"kind": "reminder", "title": "Купить молоко", "when": TOMORROW_13},
+        {"kind": "reminder", "title": "Позвонить", "when": TOMORROW_13},
     )
     [other] = await db(select(Occurrence.id).where(Occurrence.item_id == second.item.id))
     path = f"/api/items/{first.item.id}"
@@ -403,7 +409,12 @@ async def test_occurrence_id_must_be_the_items_own(api, make_items, db) -> None:
 
 async def test_no_reminders_delete_restore_stoprec(api, make_items) -> None:
     [created] = await make_items(
-        {"kind": "task", "title": "Планёрка", "when": {"text": "в 9", "time": "09:00"}, "rrule": "FREQ=WEEKLY;BYDAY=MO"}
+        {
+            "kind": "reminder",
+            "title": "Планёрка",
+            "when": {"text": "в 9", "time": "09:00"},
+            "rrule": "FREQ=WEEKLY;BYDAY=MO",
+        }
     )
     path = f"/api/items/{created.item.id}"
     reply = await api.post(f"{path}/norem")
@@ -431,7 +442,7 @@ async def test_no_reminders_delete_restore_stoprec(api, make_items) -> None:
 async def test_snooze(api, make_items, db) -> None:
     # Yesterday's 13:00, not done: the snooze moves the item's time (2026-10-07), exactly one pending reminder there.
     yesterday = datetime(2026, 10, 5, 8, 0, tzinfo=UTC)
-    [created] = await make_items({"kind": "task", "title": "Позвонить", "when": {"time": "13:00"}}, now=yesterday)
+    [created] = await make_items({"kind": "reminder", "title": "Позвонить", "when": {"time": "13:00"}}, now=yesterday)
     path = f"/api/items/{created.item.id}/snooze"
     reply = await api.post(path, {"minutes": 15})
     assert reply.data["message"] == "⏰ Напомню сегодня 10:15"
@@ -448,7 +459,7 @@ async def test_snooze(api, make_items, db) -> None:
 async def test_snooze_never_moves_an_item_earlier(api, make_items, db) -> None:
     # Tomorrow's 13:00 snoozed 15 minutes today (an app opened before the change still shows the chips): one more
     # reminder at 10:15, and the item stays tomorrow at 13:00 with its own.
-    [created] = await make_items({"kind": "task", "title": "Позвонить", "when": TOMORROW_13})
+    [created] = await make_items({"kind": "reminder", "title": "Позвонить", "when": TOMORROW_13})
     path = f"/api/items/{created.item.id}/snooze"
     reply = await api.post(path, {"minutes": 15})
     assert reply.data["message"] == "⏰ Напомню сегодня 10:15"
@@ -468,7 +479,7 @@ async def test_snooze_never_moves_an_item_earlier(api, make_items, db) -> None:
 
 
 async def test_split_job_gives_the_checklist(api, make_items, fake_ai, run_jobs, jobs_all, bot) -> None:
-    [created] = await make_items({"kind": "task", "title": "Переезд", "when": TOMORROW_13})
+    [created] = await make_items({"kind": "reminder", "title": "Переезд", "when": TOMORROW_13})
     path = f"/api/items/{created.item.id}"
     reply = await api.post(f"{path}/split")
     assert reply.status == 202 and reply.data["pending"] is False
@@ -494,7 +505,7 @@ async def test_split_job_gives_the_checklist(api, make_items, fake_ai, run_jobs,
 
 
 async def test_split_that_finds_no_steps(api, make_items, fake_ai, run_jobs) -> None:
-    [created] = await make_items({"kind": "task", "title": "Купить хлеб"})
+    [created] = await make_items({"kind": "reminder", "title": "Купить хлеб"})
     job_id = (await api.post(f"/api/items/{created.item.id}/split")).data["job_id"]
     fake_ai.splits.append([])
     await run_jobs()
@@ -503,7 +514,7 @@ async def test_split_that_finds_no_steps(api, make_items, fake_ai, run_jobs) -> 
 
 
 async def test_split_with_the_budget_spent_queues_nothing(api, make_items, jobs_all) -> None:
-    [created] = await make_items({"kind": "task", "title": "Переезд"})
+    [created] = await make_items({"kind": "reminder", "title": "Переезд"})
     await api.patch("/api/settings", {"budget_usd": 0})
     reply = await api.post(f"/api/items/{created.item.id}/split")
     assert (reply.status, reply.data["error"]["code"]) == (402, "budget_exhausted")
@@ -521,7 +532,7 @@ async def test_split_is_only_for_open_tasks(api, make_items) -> None:
 
 
 async def test_steps_add_rename_time_delete(api, make_items, db) -> None:
-    [created] = await make_items({"kind": "task", "title": "Переезд"})
+    [created] = await make_items({"kind": "reminder", "title": "Переезд"})
     path = f"/api/items/{created.item.id}/steps"
     reply = await api.post(path, {"title": "Упаковать вещи"})
     assert reply.status == 201 and reply.data["message"] == "➕ Шаг добавлен"
@@ -557,7 +568,7 @@ async def test_steps_add_rename_time_delete(api, make_items, db) -> None:
 
 async def test_steps_cannot_go_under_a_step_or_a_series(api, make_items) -> None:
     [series] = await make_items(
-        {"kind": "task", "title": "Зарядка", "when": {"text": "в 9", "time": "09:00"}, "rrule": "FREQ=DAILY"}
+        {"kind": "reminder", "title": "Зарядка", "when": {"text": "в 9", "time": "09:00"}, "rrule": "FREQ=DAILY"}
     )
     reply = await api.post(f"/api/items/{series.item.id}/steps", {"title": "Шаг"})
     assert (reply.status, reply.data["error"]["code"]) == (409, "cant_have_steps")
@@ -565,7 +576,7 @@ async def test_steps_cannot_go_under_a_step_or_a_series(api, make_items) -> None
 
 async def test_checklist_is_capped(api, make_items, monkeypatch) -> None:
     monkeypatch.setattr(items, "MAX_CHECKLIST", 2)
-    [created] = await make_items({"kind": "task", "title": "Переезд"})
+    [created] = await make_items({"kind": "reminder", "title": "Переезд"})
     path = f"/api/items/{created.item.id}/steps"
     await api.post(path, {"title": "Один"})
     await api.post(path, {"title": "Два"})
@@ -574,7 +585,7 @@ async def test_checklist_is_capped(api, make_items, monkeypatch) -> None:
 
 
 async def test_toggle_closes_and_reopens_the_parent(api, make_items, bot) -> None:
-    [created] = await make_items({"kind": "task", "title": "Переезд", "when": TOMORROW_13})
+    [created] = await make_items({"kind": "reminder", "title": "Переезд", "when": TOMORROW_13})
     path = f"/api/items/{created.item.id}/steps"
     await api.post(path, {"title": "Упаковать вещи"})
     steps = (await api.post(path, {"title": "Заказать машину"})).data["item"]["steps"]
@@ -597,7 +608,7 @@ async def test_toggle_closes_and_reopens_the_parent(api, make_items, bot) -> Non
 
 
 async def test_deleting_and_restoring_a_step_moves_the_parent(api, make_items, bot) -> None:
-    [created] = await make_items({"kind": "task", "title": "Переезд", "when": TOMORROW_13})
+    [created] = await make_items({"kind": "reminder", "title": "Переезд", "when": TOMORROW_13})
     path = f"/api/items/{created.item.id}/steps"
     await api.post(path, {"title": "Упаковать вещи"})
     steps = (await api.post(path, {"title": "Отдать ключи"})).data["item"]["steps"]
@@ -617,7 +628,7 @@ async def test_deleting_and_restoring_a_step_moves_the_parent(api, make_items, b
 
 
 async def test_restoring_a_step_of_a_deleted_parent_restores_the_parent(api, make_items) -> None:
-    [created] = await make_items({"kind": "task", "title": "Переезд"})
+    [created] = await make_items({"kind": "reminder", "title": "Переезд"})
     steps = (await api.post(f"/api/items/{created.item.id}/steps", {"title": "Шаг"})).data["item"]["steps"]
     await api.post(f"/api/items/{created.item.id}/delete")
     reply = await api.post(f"/api/items/{steps[0]['id']}/restore")
@@ -626,14 +637,14 @@ async def test_restoring_a_step_of_a_deleted_parent_restores_the_parent(api, mak
 
 
 async def test_adding_a_step_reopens_a_done_parent(api, make_items) -> None:
-    [created] = await make_items({"kind": "task", "title": "Переезд", "when": TOMORROW_13})
+    [created] = await make_items({"kind": "reminder", "title": "Переезд", "when": TOMORROW_13})
     await api.post(f"/api/items/{created.item.id}/done")
     reply = await api.post(f"/api/items/{created.item.id}/steps", {"title": "Забыл ключи"})
     assert reply.data["item"]["status"] == "open" and reply.data["item"]["steps_total"] == 1
 
 
 async def test_steps_of_a_deleted_parent_are_locked(api, make_items) -> None:
-    [created] = await make_items({"kind": "task", "title": "Переезд"})
+    [created] = await make_items({"kind": "reminder", "title": "Переезд"})
     steps = (await api.post(f"/api/items/{created.item.id}/steps", {"title": "Шаг"})).data["item"]["steps"]
     await api.post(f"/api/items/{created.item.id}/delete")
     reply = await api.post(f"/api/steps/{steps[0]['id']}/toggle")
@@ -641,7 +652,7 @@ async def test_steps_of_a_deleted_parent_are_locked(api, make_items) -> None:
 
 
 async def test_split_jobs_are_never_left_for_the_chat(api, make_items, run_jobs, jobs_all, fake_ai) -> None:
-    [created] = await make_items({"kind": "task", "title": "Переезд"})
+    [created] = await make_items({"kind": "reminder", "title": "Переезд"})
     await api.post(f"/api/items/{created.item.id}/split")
     [job] = await jobs_all()
     assert job.payload["app"] is True and "message_id" not in job.payload

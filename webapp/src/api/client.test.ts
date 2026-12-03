@@ -110,11 +110,11 @@ describe("feedParams", () => {
   it("joins lists with commas and leaves out empty values and the default status", () => {
     expect(feedParams({})).toBe("");
     expect(feedParams({ q: "  ", status: "any" })).toBe("");
-    const query = feedParams({ q: "кофе", kinds: ["task", "idea"], tags: ["дом", "работа"], status: "done", from: "2026-10-01", cursor: "abc", limit: 50 });
+    const query = feedParams({ q: "кофе", kinds: ["reminder", "idea"], tags: ["дом", "работа"], status: "done", from: "2026-10-01", cursor: "abc", limit: 50 });
     const params = new URLSearchParams(query.slice(1));
     expect(query.startsWith("?")).toBe(true);
     expect(params.get("q")).toBe("кофе");
-    expect(params.get("kinds")).toBe("task,idea");
+    expect(params.get("kinds")).toBe("reminder,idea");
     expect(params.get("tags")).toBe("дом,работа");
     expect(params.get("status")).toBe("done");
     expect(params.get("from")).toBe("2026-10-01");

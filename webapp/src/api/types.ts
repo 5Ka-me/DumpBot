@@ -15,7 +15,7 @@ export type LocalDate = string;
 export type LocalDateTime = string;
 export type HHMM = string;
 
-export type Kind = "task" | "event" | "idea" | "note" | "purchase" | "link" | "meme" | "quote" | "other";
+export type Kind = "reminder" | "idea" | "note" | "link" | "meme" | "quote" | "other";
 export type ItemStatus = "open" | "done" | "deleted";
 export type OccurrenceStatus = "open" | "done" | "missed" | "cancelled";
 export type ReminderStatus = "pending" | "sending" | "sent" | "missed" | "cancelled" | "failed";

@@ -17,7 +17,11 @@ import pytest
 from dumpbot.db.models import RawMessage
 
 CALL_BANK = "завтра в 10 позвонить в банк"
-BANK_TASK = {"kind": "task", "title": "Позвонить в банк", "when": {"text": "завтра в 10", "day": "+1", "time": "10:00"}}
+BANK_TASK = {
+    "kind": "reminder",
+    "title": "Позвонить в банк",
+    "when": {"text": "завтра в 10", "day": "+1", "time": "10:00"},
+}
 JPEG = b"\xff\xd8\xff\xe0" + b"fake-jpeg-meme" * 8
 
 

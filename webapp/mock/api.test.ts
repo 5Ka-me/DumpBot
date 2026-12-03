@@ -59,3 +59,37 @@ describe("the item's time is its notification time (2026-10-07)", () => {
     expect("lead_minutes" in prefs).toBe(false);
   });
 });
+
+describe("one reminder kind (task / event / purchase merged)", () => {
+  const call = (api: MockApi, method: string, path: string, body?: unknown, query = new URLSearchParams()) =>
+    api.handle({ method, path, body, query, authorization: AUTH });
+
+  it("offers the reminder first and the dump kinds after it", () => {
+    const me = call(new MockApi(), "GET", "/api/me").json as { kinds: { kind: string; label: string; emoji: string }[] };
+    expect(me.kinds.map((k) => k.kind)).toEqual(["reminder", "idea", "note", "link", "meme", "quote", "other"]);
+    expect(me.kinds[0]).toEqual({ kind: "reminder", label: "Напоминание", emoji: "📌" });
+  });
+
+  it("takes an old kind name as a reminder, in a patch and in the feed filter", () => {
+    const api = new MockApi();
+    const patched = call(api, "PATCH", "/api/items/1", { kind: "idea" });
+    expect(patched.status).toBe(200);
+    const back = call(api, "PATCH", "/api/items/1", { kind: "purchase" }).json as { item: { kind: string } };
+    expect(back.item.kind).toBe("reminder");
+    expect(call(api, "PATCH", "/api/items/1", { kind: "chore" }).status).toBe(400);
+
+    const legacy = call(api, "GET", "/api/feed", undefined, new URLSearchParams({ kinds: "event", limit: "100" })).json as { rows: { kind: string }[] };
+    const plain = call(api, "GET", "/api/feed", undefined, new URLSearchParams({ kinds: "reminder", limit: "100" })).json as { rows: { kind: string }[] };
+    expect(legacy.rows.length).toBeGreaterThan(0);
+    expect(legacy.rows).toEqual(plain.rows);
+  });
+
+  it("splits only a reminder", () => {
+    const api = new MockApi();
+    call(api, "PATCH", "/api/items/1", { kind: "note" });
+    const refused = call(api, "POST", "/api/items/1/split", {});
+    expect(refused.status).toBe(409);
+    call(api, "PATCH", "/api/items/1", { kind: "reminder" });
+    expect(call(api, "POST", "/api/items/1/split", {}).status).toBe(202);
+  });
+});

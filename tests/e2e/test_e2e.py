@@ -28,7 +28,7 @@ HEADPHONES = {
     "intent": "save",
     "items": [
         {
-            "kind": "purchase",
+            "kind": "reminder",
             "title": "Купить наушники",
             "tags": ["электроника"],
             "when": {"text": "в обед", "time": "lunch"},
@@ -47,8 +47,8 @@ def wall(dt: datetime) -> str:
     return dt.astimezone(WARSAW).strftime("%Y-%m-%d %H:%M")
 
 
-def task(title: str, when: dict[str, Any], kind: str = "task") -> dict[str, Any]:
-    return {"intent": "save", "items": [{"kind": kind, "title": title, "when": when}]}
+def task(title: str, when: dict[str, Any]) -> dict[str, Any]:
+    return {"intent": "save", "items": [{"kind": "reminder", "title": title, "when": when}]}
 
 
 async def headphones_by_voice(e2e: Any) -> tuple[int, Any]:
@@ -93,16 +93,16 @@ async def test_voice_note_to_reminder_to_done(e2e: Any) -> None:
     assert req.images == []
 
     # the card: today 13:00 ("в обед") — the item's time is its notification time, no "за 5 минут"
-    assert card.text.startswith("🛒 <b>Купить наушники</b>")
+    assert card.text.startswith("📌 <b>Купить наушники</b>")
     assert card.text.splitlines()[1] == "🔔 сегодня 13:00"
     assert "12:55" not in card.text and "напомню" not in card.text
     assert "#электроника" in card.text
-    assert [text for text, _ in card.buttons] == ["✏️ Изменить", "🔕 Без напоминания", "🗑 Удалить"]
+    assert [text for text, _ in card.buttons] == ["✏️ Изменить", "🔕 Без напоминания", "🗑 Удалить", "🪄 Разбить на шаги"]
 
     raw = await e2e.raw(message_id)
     assert (raw.status, raw.content_type, raw.transcript) == ("done", "voice", "Купить наушники в обед")
     item = await e2e.item("Купить наушники")
-    assert (item.kind, item.status, item.source_kind, item.tags) == ("purchase", "open", "voice", ["электроника"])
+    assert (item.kind, item.status, item.source_kind, item.tags) == ("reminder", "open", "voice", ["электроника"])
     [occ] = await e2e.occurrences(item.id)
     assert (wall(occ.due_at), occ.precision, occ.status) == ("2026-10-06 13:00", "slot", "open")
     [reminder] = await e2e.reminders(item.id)
@@ -146,12 +146,12 @@ async def test_explicit_lead_moves_the_notification_and_keeps_the_stated_time_in
     """ "Напомни за 30 минут до встречи с Олегом в 15": the item's time is 14:30, the meeting's 15:00 stays in the title
     (the model is asked for that; here it forgot, the code adds it)."""
     text = "Напомни за 30 минут до встречи с Олегом в 15"
-    out = task("Встреча с Олегом", {"text": "в 15", "time": "15:00"}, kind="event")
+    out = task("Встреча с Олегом", {"text": "в 15", "time": "15:00"})
     out["items"][0]["lead"] = [30]
     e2e.ai.script(text, out)
     message_id = e2e.tg.push_message(text)
     card = await e2e.card_for(message_id)
-    assert card.text.splitlines()[:2] == ["📅 <b>Встреча с Олегом (15:00)</b>", "🔔 сегодня 14:30"]
+    assert card.text.splitlines()[:2] == ["📌 <b>Встреча с Олегом (15:00)</b>", "🔔 сегодня 14:30"]
     item = await e2e.item("Встреча с Олегом (15:00)")
     [occ] = await e2e.occurrences(item.id)
     assert (wall(occ.due_at), item.lead_minutes) == ("2026-10-06 14:30", [30])
@@ -175,7 +175,7 @@ async def test_idea_gets_only_a_reaction(e2e: Any) -> None:
         text,
         {"intent": "save", "items": [{"kind": "idea", "title": "Бот, который предлагает подзадачи", "tags": ["бот"]}]},
     )
-    message_id = e2e.tg.push_message(text)
+    message_id = e2e.tg.push_message(f"#св {text}")  # the dump mode (by default new items are reminders)
     await e2e.reaction(message_id, "👌")
     await e2e.idle()
 
@@ -203,7 +203,7 @@ async def test_query_then_reply_edit_replans_the_reminder(e2e: Any) -> None:
     assert request.msg == "что у меня сегодня"  # the "?" is stripped ...
     assert request.line("MODE ") == "MODE query"  # ... and forces query mode
     assert answer.text.startswith("<b>🔎 Вот что нашёл</b>")
-    assert "сегодня 13:00 · 🛒 Купить наушники" in answer.text
+    assert "сегодня 13:00 · 📌 Купить наушники" in answer.text
     assert answer.buttons == []
     assert (await e2e.raw(question)).status == "done"
     assert len(await e2e.all(Item)) == 1  # a question saves nothing
@@ -220,7 +220,7 @@ async def test_query_then_reply_edit_replans_the_reminder(e2e: Any) -> None:
     replying = e2e.ai.extraction_requests()[-1].line("REPLYING TO ITEM ")
     assert replying is not None
     assert '"title": "Купить наушники"' in replying and '"due_local": "2026-10-06 13:00"' in replying
-    assert new_card.text.startswith("🛒 <b>Купить наушники</b>")
+    assert new_card.text.startswith("📌 <b>Купить наушники</b>")
     assert new_card.text.splitlines()[1] == "🔔 сегодня 15:00"
 
     item = await e2e.item("Купить наушники")
@@ -307,7 +307,7 @@ async def test_photo_with_caption_goes_to_the_vision_model(e2e: Any) -> None:
         {"file_id": "photo-small", "file_unique_id": "ps", "width": 90, "height": 160, "file_size": 1000},
         {"file_id": "photo-big", "file_unique_id": "pb", "width": 720, "height": 1280, "file_size": len(JPEG)},
     ]
-    message_id = e2e.tg.push_message(photo=photo, caption=caption)
+    message_id = e2e.tg.push_message(photo=photo, caption=f"{caption} #свалка")  # the tag is cut before the AI
     await e2e.reaction(message_id, "👌")
     await e2e.idle()
 
@@ -436,7 +436,7 @@ async def test_snooze_from_the_reminder(e2e: Any) -> None:
     # /today shows the new time
     e2e.tg.push_message("/today", entities=[{"type": "bot_command", "offset": 0, "length": 6}])
     today = await e2e.wait(lambda: next((c for c in e2e.tg.sent if c.text.startswith("<b>📅")), None), "/today")
-    assert "14:02 · 🛒 Купить наушники" in today.text
+    assert "14:02 · 📌 Купить наушники" in today.text
 
     sent_before = len(e2e.tg.sent)
     await e2e.tick(local(2026, 10, 6, 14, 1))
@@ -465,7 +465,12 @@ async def test_recurring_task_done_and_stopped(e2e: Any) -> None:
         {
             "intent": "save",
             "items": [
-                {"kind": "task", "title": "Зарядка", "when": {"text": "в 9", "time": "09:00"}, "rrule": "FREQ=DAILY"}
+                {
+                    "kind": "reminder",
+                    "title": "Зарядка",
+                    "when": {"text": "в 9", "time": "09:00"},
+                    "rrule": "FREQ=DAILY",
+                }
             ],
         },
     )
@@ -504,7 +509,7 @@ async def test_recurring_task_done_and_stopped(e2e: Any) -> None:
     await e2e.wait_db(listing_recorded, "the /recurring list recorded")
     e2e.tg.push_callback(listing, listing.button(f"i:stoprec:{item.id}"))
     [edit] = await e2e.wait(lambda: e2e.tg.edits_of(listing.message_id), "the list re-rendered")
-    assert "Повторяющихся задач нет." in edit.text
+    assert "Повторяющихся напоминаний нет." in edit.text
     assert (await e2e.item("Зарядка")).rec_active is False
     await e2e.tick(local(2026, 10, 9, 9, 0))  # no new instances after the stop
     assert len(await e2e.occurrences(item.id)) == 2
@@ -537,7 +542,7 @@ async def test_edit_time_through_the_card_buttons(e2e: Any) -> None:
     assert e2e.tg.reactions(answer) == ["👀", "👌"]
     assert "🔔 сегодня 16:30" in new_card.text.splitlines()
     restored = e2e.tg.edits_of(card.message_id)[-1]  # the prompt turned back into the card
-    assert restored.text.startswith("🛒 <b>Купить наушники</b>")
+    assert restored.text.startswith("📌 <b>Купить наушники</b>")
     assert len(await e2e.all(RawMessage)) == 1  # the answer was not captured as a new message
     [occ] = await e2e.occurrences(item.id)
     assert wall(occ.due_at) == "2026-10-06 16:30"
@@ -549,7 +554,7 @@ async def test_clarifying_question(e2e: Any) -> None:
     def meeting(req: Any) -> dict[str, Any]:
         clarification = req.line("CLARIFICATION ")
         at = "20:00" if clarification == "CLARIFICATION вечера" else "08:00"
-        out: dict[str, Any] = task("Встреча с Олегом", {"text": "в 8", "time": at}, kind="event")
+        out: dict[str, Any] = task("Встреча с Олегом", {"text": "в 8", "time": at})
         if clarification is None:
             out["ask"] = {"item": 0, "q": "В 8 утра или вечера?", "options": ["утра", "вечера"]}
         return out
@@ -605,7 +610,7 @@ async def test_forwarded_channel_post_with_a_link(e2e: Any, monkeypatch: pytest.
 
 async def test_commands(e2e: Any) -> None:
     await headphones_by_voice(e2e)
-    e2e.ai.script("что я хотел купить?", {"intent": "query", "query": {"kinds": ["purchase"], "answer": "summary"}})
+    e2e.ai.script("что я хотел купить?", {"intent": "query", "query": {"kinds": ["reminder"], "answer": "summary"}})
     e2e.ai.answer = "Купить наушники — сегодня в 13:00 <важно>"
 
     def command(text: str) -> int:
@@ -630,9 +635,9 @@ async def test_commands(e2e: Any) -> None:
         await e2e.wait(lambda count=count: len(e2e.tg.sent) > count, f"answer to {text}")
     answers = [c.text for c in e2e.tg.sent[sent_before:]]
     assert len(answers) == len(commands)
-    assert answers[0].startswith("<b>📅 Сегодня, ") and "13:00 · 🛒 Купить наушники" in answers[0]
+    assert answers[0].startswith("<b>📅 Сегодня, ") and "13:00 · 📌 Купить наушники" in answers[0]
     assert all("Купить наушники" in a for a in answers[1:4])
-    assert "Повторяющихся задач нет." in answers[4]
+    assert "Повторяющихся напоминаний нет." in answers[4]
     assert "$" in answers[6]
     assert answers[8].startswith("👋 Привет!")
 
@@ -665,7 +670,7 @@ async def test_budget_exhausted_then_raised(e2e: Any) -> None:
 
     # a message now waits for the budget: ✍ and a notice once
     text = "купить корм коту вечером"
-    e2e.ai.script(text, task("Купить корм коту", {"text": "вечером", "time": "evening"}, kind="purchase"))
+    e2e.ai.script(text, task("Купить корм коту", {"text": "вечером", "time": "evening"}))
     message_id = e2e.tg.push_message(text)
     await e2e.reaction(message_id, "✍")
     notice = await e2e.wait(lambda: next((c for c in e2e.tg.sent if c.text.startswith("⛔")), None), "budget notice")
@@ -768,7 +773,7 @@ async def test_edit_by_description_with_candidates(e2e: Any) -> None:
         ("встреча с Олегом в 15", "Встреча с Олегом", "15:00"),
         ("созвон с Олегом в 17", "Созвон с Олегом", "17:00"),
     ]:
-        e2e.ai.script(text, task(title, {"text": text[-5:], "time": at}, kind="event"))
+        e2e.ai.script(text, task(title, {"text": text[-5:], "time": at}))
         await e2e.card_for(e2e.tg.push_message(text))
     await e2e.idle()
 
@@ -810,7 +815,7 @@ async def test_user_text_is_escaped_everywhere(e2e: Any) -> None:
             "intent": "save",
             "items": [
                 {
-                    "kind": "task",
+                    "kind": "reminder",
                     "title": title,
                     "details": "a < b && c > d",
                     "tags": ["<x>"],

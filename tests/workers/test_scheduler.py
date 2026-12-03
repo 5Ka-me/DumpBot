@@ -56,7 +56,7 @@ async def no_digests(set_prefs) -> Prefs:
 @pytest.fixture
 async def meeting(make_items, t0):
     """Event today 10:55 (created at 10:00): one reminder at 10:55 — the item's time is its notification time."""
-    [created] = await make_items({"kind": "event", "title": "Созвон", "when": {"time": "10:55"}}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Созвон", "when": {"time": "10:55"}}, now=t0)
     return created
 
 
@@ -151,8 +151,8 @@ async def test_deleted_item_or_done_occurrence_cancels(
     ctx, no_digests, make_items, t0, bot, sessionmaker, local, get
 ) -> None:
     deleted, done = await make_items(
-        {"kind": "event", "title": "Удалю", "when": {"time": "10:55"}},
-        {"kind": "event", "title": "Сделаю", "when": {"time": "10:55"}},
+        {"kind": "reminder", "title": "Удалю", "when": {"time": "10:55"}},
+        {"kind": "reminder", "title": "Сделаю", "when": {"time": "10:55"}},
         now=t0,
     )
     async with sessionmaker() as session:
@@ -213,8 +213,8 @@ async def test_transient_failure_leaves_the_rest_of_the_batch_for_the_next_tick(
     ctx, no_digests, make_items, t0, bot, local, get, monkeypatch
 ) -> None:
     first, second = await make_items(
-        {"kind": "event", "title": "Созвон", "when": {"time": "10:55"}},
-        {"kind": "event", "title": "Обед", "when": {"time": "10:55"}},
+        {"kind": "reminder", "title": "Созвон", "when": {"time": "10:55"}},
+        {"kind": "reminder", "title": "Обед", "when": {"time": "10:55"}},
         now=t0,
     )
     monkeypatch.setattr(scheduler_module, "CLAIM_LIMIT", 2)  # a full claim: normally ticks again right away
@@ -234,7 +234,7 @@ async def test_transient_failure_leaves_the_rest_of_the_batch_for_the_next_tick(
 
 async def test_recurring_series_gets_its_next_instance(ctx, no_digests, make_items, local, occurrences_of) -> None:
     [created] = await make_items(
-        {"kind": "task", "title": "Зарядка", "when": {"time": "09:00"}, "rrule": "FREQ=DAILY"},
+        {"kind": "reminder", "title": "Зарядка", "when": {"time": "09:00"}, "rrule": "FREQ=DAILY"},
         now=local(2026, 10, 6, 10, 0),
     )
     [first] = await occurrences_of(created.item.id)
@@ -250,7 +250,7 @@ async def test_recurring_series_gets_its_next_instance(ctx, no_digests, make_ite
 
 
 async def test_morning_digest_once_per_day_inside_its_window(ctx, make_items, t0, bot, local, get) -> None:
-    await make_items({"kind": "task", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
     scheduler = Scheduler(ctx)
     await scheduler.tick(local(2026, 10, 7, 8, 59))
     assert bot.sent == []
@@ -264,7 +264,7 @@ async def test_morning_digest_once_per_day_inside_its_window(ctx, make_items, t0
 
 async def test_morning_digest_waits_for_the_end_of_quiet_hours(ctx, set_prefs, make_items, t0, bot, local) -> None:
     await set_prefs(digest_morning_time=time(7, 0))  # quiet hours 23:00-08:00
-    await make_items({"kind": "task", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
     scheduler = Scheduler(ctx)
     await scheduler.tick(local(2026, 10, 7, 7, 30))
     assert bot.sent == []
@@ -273,7 +273,7 @@ async def test_morning_digest_waits_for_the_end_of_quiet_hours(ctx, set_prefs, m
 
 
 async def test_digest_window_closes_after_three_hours(ctx, make_items, t0, bot, local) -> None:
-    await make_items({"kind": "task", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
     await Scheduler(ctx).tick(local(2026, 10, 7, 12, 0))
     assert bot.sent == []
 
@@ -286,15 +286,19 @@ async def test_empty_digest_is_skipped(ctx, bot, local, get) -> None:
 
 async def test_disabled_digest_is_not_sent(ctx, set_prefs, make_items, t0, bot, local) -> None:
     await set_prefs(digest_morning_enabled=False)
-    await make_items({"kind": "task", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
     await Scheduler(ctx).tick(local(2026, 10, 7, 9, 0))
     assert bot.sent == []
 
 
 async def test_evening_digest_with_done_and_open(ctx, make_items, t0, bot, sessionmaker, local, get) -> None:
     done, call = await make_items(
-        {"kind": "task", "title": "Отчёт", "when": {"time": "12:00"}},
-        {"kind": "task", "title": "Звонок", "when": {"time": "14:00"}},  # its reminder is over the 6 h grace at 21:00
+        {"kind": "reminder", "title": "Отчёт", "when": {"time": "12:00"}},
+        {
+            "kind": "reminder",
+            "title": "Звонок",
+            "when": {"time": "14:00"},
+        },  # its reminder is over the 6 h grace at 21:00
         now=t0,
     )
     async with sessionmaker() as session:
@@ -311,7 +315,7 @@ async def test_evening_digest_with_done_and_open(ctx, make_items, t0, bot, sessi
 
 
 async def test_digest_send_failure_is_retried_next_tick(ctx, make_items, t0, bot, local, get) -> None:
-    await make_items({"kind": "task", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
     bot.fail("send_message", network_error())
     scheduler = Scheduler(ctx)
     await scheduler.tick(local(2026, 10, 7, 9, 0))
@@ -440,7 +444,7 @@ async def test_tomorrow_snooze_of_a_series_instance_is_delivered(
     ctx, no_digests, make_items, sessionmaker, bot, local, rule, due, snoozed_at, fires, ticks
 ) -> None:
     hhmm = f"{due[3]:02d}:{due[4]:02d}"
-    spec = {"kind": "task", "title": "Платёж", "when": {"time": hhmm}, "rrule": rule}
+    spec = {"kind": "reminder", "title": "Платёж", "when": {"time": hhmm}, "rrule": rule}
     [created] = await make_items(spec, now=local(2026, 10, 6, 10, 0))
     assert created.occurrence.due_at == local(*due)
     scheduler = Scheduler(ctx)
@@ -462,7 +466,7 @@ async def test_tomorrow_snooze_of_a_series_instance_is_delivered(
 async def test_tomorrow_snooze_of_a_daily_instance_reminds_once(
     ctx, no_digests, make_items, sessionmaker, bot, local
 ) -> None:
-    spec = {"kind": "task", "title": "Таблетки", "when": {"time": "11:00"}, "rrule": "FREQ=DAILY"}
+    spec = {"kind": "reminder", "title": "Таблетки", "when": {"time": "11:00"}, "rrule": "FREQ=DAILY"}
     [created] = await make_items(spec, now=local(2026, 10, 6, 10, 0))
     scheduler = Scheduler(ctx)
     await scheduler.tick(local(2026, 10, 6, 10, 55))
@@ -475,7 +479,7 @@ async def test_tomorrow_snooze_of_a_daily_instance_reminds_once(
 
 async def test_late_evening_digest_is_not_sent_in_quiet_hours(ctx, make_items, t0, bot, local, get) -> None:
     # The PC slept from 18:50 to 23:40: the 21:00 digest's window is still open, but it is 23:40 now.
-    await make_items({"kind": "task", "title": "Звонок", "when": {"time": "15:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Звонок", "when": {"time": "15:00"}}, now=t0)
     await Scheduler(ctx).tick(local(2026, 10, 6, 23, 40))
     assert bot.sent == []
     assert await get(OnceKey, "digest:evening:2026-10-06") is None
@@ -484,7 +488,7 @@ async def test_late_evening_digest_is_not_sent_in_quiet_hours(ctx, make_items, t
 async def test_late_automatic_reminder_is_not_sent_in_quiet_hours(
     ctx, no_digests, make_items, t0, bot, local, get
 ) -> None:
-    [created] = await make_items({"kind": "purchase", "title": "Купить молоко"}, now=t0)  # 19:00, auto
+    [created] = await make_items({"kind": "reminder", "title": "Купить молоко"}, now=t0)  # 19:00, auto
     [reminder] = created.reminders
     assert reminder.auto is True
     scheduler = Scheduler(ctx)
@@ -504,7 +508,7 @@ async def test_late_automatic_reminder_waits_for_the_end_of_short_quiet_hours(
     ctx, no_digests, set_prefs, make_items, t0, bot, local, get
 ) -> None:
     prefs = await set_prefs(task_default_time=time(22, 30), quiet_end=time(1, 0))
-    [created] = await make_items({"kind": "task", "title": "Полить цветы"}, now=t0, prefs=prefs)
+    [created] = await make_items({"kind": "reminder", "title": "Полить цветы"}, now=t0, prefs=prefs)
     [reminder] = created.reminders
     scheduler = Scheduler(ctx)
     await scheduler.tick(local(2026, 10, 6, 23, 10))  # late: the bot was down at 22:30
@@ -516,7 +520,7 @@ async def test_late_automatic_reminder_waits_for_the_end_of_short_quiet_hours(
 
 
 async def test_explicit_time_reminder_is_sent_in_quiet_hours(ctx, no_digests, make_items, t0, bot, local) -> None:
-    await make_items({"kind": "event", "title": "Поезд", "when": {"time": "23:30"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Поезд", "when": {"time": "23:30"}}, now=t0)
     await Scheduler(ctx).tick(local(2026, 10, 6, 23, 31))  # the 23:30 reminder, a minute late
     assert len(bot.sent) == 1
 

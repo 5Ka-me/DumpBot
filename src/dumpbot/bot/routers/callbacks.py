@@ -91,7 +91,7 @@ from dumpbot.bot.states import EditStates
 from dumpbot.db.models import Occurrence, RawMessage
 from dumpbot.domain import timeresolve
 from dumpbot.domain.fmt import fmt_date, fmt_dt, plural_ru
-from dumpbot.domain.kinds import KIND_LABELS, KINDS
+from dumpbot.domain.kinds import KIND_LABELS, KINDS, normalize_kind
 from dumpbot.services import digest, events, items, processor, query, undo
 from dumpbot.workers import jobs
 
@@ -471,7 +471,7 @@ async def _split(c: ItemCall) -> Outcome:
     item = await items.lock_item(c.session, c.item.id)
     extras = await query.card_extras(c.session, item)
     if extras.steps or not items.can_split(item):
-        toast = "У задачи уже есть шаги" if extras.steps else "Эту запись не разбить на шаги"
+        toast = "У напоминания уже есть шаги" if extras.steps else "Эту запись не разбить на шаги"
         return Outcome(await common.card_view(c.session, item, c.prefs, c.now), toast)
     if (no_budget := await processor.split_budget_block(c.session, c.prefs, c.now)) is not None:
         return Outcome(None, no_budget)
@@ -540,7 +540,7 @@ async def on_item(callback: CallbackQuery, callback_data: ItemCb, ctx: AppContex
 
 
 async def on_kind(callback: CallbackQuery, callback_data: KindCb, ctx: AppContext) -> None:
-    kind = callback_data.k
+    kind = normalize_kind(callback_data.k)  # a button sent before the reminder kind
     if kind not in KINDS:
         await common.answer(callback, common.STALE)
         return

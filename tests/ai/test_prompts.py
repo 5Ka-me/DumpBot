@@ -29,7 +29,7 @@ def _line(prefix: str) -> str:
 
 
 def test_prompt_version():
-    assert PROMPT_VERSION == "v10"
+    assert PROMPT_VERSION == "v11"
 
 
 def test_lead_example_keeps_the_stated_time_in_the_title_and_notifies_before_it():
@@ -50,7 +50,7 @@ def test_day_lead_rule_keeps_the_day_in_the_title():
     ("Стоматолог (пт 10:30)"), and the code keeps such a title as it is."""
     assert '"Стоматолог (пт 10:30)"' in _line("- lead,")
     out = {
-        "kind": "event",
+        "kind": "reminder",
         "title": "Стоматолог (пт 10:30)",
         "when": {"text": "в пятницу в 10:30", "day": "FR", "time": "10:30"},
         "lead": [1440],
@@ -113,10 +113,11 @@ def test_static_prompt_size_budget():
     # stricter related rules (~35), v6 the notification time and its leads (~80), v7 the past-tense "done" line
     # (~45), v8 its limit to a message that only reports it and an example with the candidates (~60), v9 several
     # times a day in one rule and the stop phrases, with an example each (~130), v10 "в час" / "на час" = 13:00 with
-    # an example (~55); the static prompt is a cacheable prefix.
+    # an example (~55), v11 the MODE reminder / dump line (~35) and one "reminder" kind instead of task / event /
+    # purchase (~-25); the static prompt is a cacheable prefix.
     cyrillic = len(re.findall("[а-яА-ЯёЁ]", SYSTEM_PROMPT))
     estimate = cyrillic / 3 + (len(SYSTEM_PROMPT) - cyrillic) / 4
-    assert estimate < 2740
+    assert estimate < 2775
 
 
 def test_past_tense_done_of_an_open_task_is_an_edit():
@@ -156,7 +157,7 @@ def test_examples_cover_the_required_cases():
     outputs = [json.dumps(out, ensure_ascii=False) for _, out in EXAMPLES]
     inputs = [src for src, _ in EXAMPLES]
     joined = "\n".join(outputs)
-    assert '"time": "lunch"' in joined and '"kind": "purchase"' in joined
+    assert '"time": "lunch"' in joined and '"kind": "reminder"' in joined
     assert '"lead": [30]' in joined
     assert "FREQ=WEEKLY;BYDAY=MO" in joined
     assert "FREQ=MONTHLY;BYMONTHDAY=5" in joined and '"day": "d5"' in joined
@@ -170,6 +171,17 @@ def test_examples_cover_the_required_cases():
     assert '"kind": "link"' in joined
 
 
+def test_kind_line_has_one_reminder_kind():
+    kind_line = _line("kind:")
+    assert "reminder = anything to do, attend or buy (one kind for all)" in kind_line
+    for old in ("task", "event", "purchase"):
+        assert old not in kind_line, old
+    kinds = {item["kind"] for _, out in EXAMPLES for item in out.get("items", [])}
+    assert kinds and not kinds & {"task", "event", "purchase"}
+    schema_kinds = extraction_json_schema()["$defs"]["ExtractedItem"]["properties"]["kind"]
+    assert "reminder" in json.dumps(schema_kinds) and "purchase" not in json.dumps(schema_kinds)
+
+
 def test_json_schema_is_serializable():
     schema = extraction_json_schema()
     text = json.dumps(schema)
@@ -180,7 +192,7 @@ def test_overlong_model_output_is_clipped_not_rejected():
     # Without constrained decoding one long link title or a long list must not fail the whole message.
     out = Extraction.model_validate(
         {
-            "items": [{"kind": "purchase", "title": f"Купить {n}"} for n in range(1, 26)],
+            "items": [{"kind": "reminder", "title": f"Купить {n}"} for n in range(1, 26)],
             "image": {"text": "OCR " * 1500, "description": "Скриншот статьи " * 30},
             "ask": {"item": 12, "q": "Когда?", "options": ["a", "b", "c", "d", "e"]},
         }
@@ -219,7 +231,7 @@ def test_json_schema_keeps_the_limits_as_decoding_hints():
 def test_static_prompt_states_the_limits():
     # json_object / plain requests carry no schema: the prompt is the only place the model learns them.
     items_line = _line("ITEMS:")
-    assert f"at most {MAX_ITEMS}" in items_line and "ONE purchase item with the list in details" in items_line
+    assert f"at most {MAX_ITEMS}" in items_line and "ONE reminder item with the list in details" in items_line
     assert "max 120 chars" in SYSTEM_PROMPT and "max 4000 chars" in SYSTEM_PROMPT
 
 

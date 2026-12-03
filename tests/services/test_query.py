@@ -13,7 +13,7 @@ from dumpbot.domain.prefs import Prefs
 from dumpbot.dto import Row
 from dumpbot.services import items, query
 
-DAILY_9 = {"kind": "task", "title": "Зарядка", "rrule": "FREQ=DAILY", "when": {"time": "09:00"}}
+DAILY_9 = {"kind": "reminder", "title": "Зарядка", "rrule": "FREQ=DAILY", "when": {"time": "09:00"}}
 
 
 def titles(rows: list[Row]) -> list[str]:
@@ -25,16 +25,18 @@ def titles(rows: list[Row]) -> list[str]:
 
 async def test_agenda_today_overdue_done_and_tomorrow(session, make, local, now, prefs):
     [lunch, morning_call] = await make(
-        {"kind": "purchase", "title": "Купить наушники", "when": {"time": "lunch"}},
-        {"kind": "event", "title": "Созвон", "when": {"time": "11:00"}},
+        {"kind": "reminder", "title": "Купить наушники", "when": {"time": "lunch"}},
+        {"kind": "reminder", "title": "Созвон", "when": {"time": "11:00"}},
         now=now,
     )
-    [done] = await make({"kind": "task", "title": "Позвонить", "when": {"time": "08:30"}}, now=local(2026, 10, 6, 7, 0))
+    [done] = await make(
+        {"kind": "reminder", "title": "Позвонить", "when": {"time": "08:30"}}, now=local(2026, 10, 6, 7, 0)
+    )
     await items.mark_done(session, done.occurrence.id, local(2026, 10, 6, 9, 0), prefs)
-    await make({"kind": "task", "title": "Отчёт", "when": {"time": "09:00"}}, now=local(2026, 10, 5, 8, 0))
-    await make({"kind": "task", "title": "Древнее"}, now=local(2026, 8, 20, 8, 0))
-    await make({"kind": "event", "title": "Завтрашнее", "when": {"day": "+1", "time": "12:00"}}, now=now)
-    [deleted] = await make({"kind": "task", "title": "Удалённое", "when": {"time": "16:00"}}, now=now)
+    await make({"kind": "reminder", "title": "Отчёт", "when": {"time": "09:00"}}, now=local(2026, 10, 5, 8, 0))
+    await make({"kind": "reminder", "title": "Древнее"}, now=local(2026, 8, 20, 8, 0))
+    await make({"kind": "reminder", "title": "Завтрашнее", "when": {"day": "+1", "time": "12:00"}}, now=now)
+    [deleted] = await make({"kind": "reminder", "title": "Удалённое", "when": {"time": "16:00"}}, now=now)
     await items.delete_item(session, deleted.item.id, now)
     await make({"kind": "note", "title": "Заметка без времени"}, now=now)
     await session.commit()
@@ -75,15 +77,15 @@ async def test_agenda_keeps_missed_series_instance_as_not_done(session, make, lo
 
 
 async def test_open_tasks_ordering(session, make, local, now, prefs):
-    await make({"kind": "task", "title": "Завтра", "when": {"day": "+1", "time": "12:00"}}, now=now)
-    await make({"kind": "purchase", "title": "Сегодня", "when": {"time": "lunch"}}, now=now)
+    await make({"kind": "reminder", "title": "Завтра", "when": {"day": "+1", "time": "12:00"}}, now=now)
+    await make({"kind": "reminder", "title": "Сегодня", "when": {"time": "lunch"}}, now=now)
     [no_due_old] = await make({"kind": "note", "title": "Без срока старая"}, now=local(2026, 10, 1, 9, 0))
     [no_due_new] = await make({"kind": "note", "title": "Без срока новая"}, now=local(2026, 10, 2, 9, 0))
-    await items.set_kind(session, no_due_old.item.id, "task")
-    await items.set_kind(session, no_due_new.item.id, "task")
-    [done] = await make({"kind": "task", "title": "Сделанная"}, now=now)
+    await items.set_kind(session, no_due_old.item.id, "reminder")
+    await items.set_kind(session, no_due_new.item.id, "reminder")
+    [done] = await make({"kind": "reminder", "title": "Сделанная"}, now=now)
     await items.mark_done(session, done.occurrence.id, now, prefs)
-    [gone] = await make({"kind": "task", "title": "Удалённая"}, now=now)
+    [gone] = await make({"kind": "reminder", "title": "Удалённая"}, now=now)
     await items.delete_item(session, gone.item.id, now)
     await make({"kind": "idea", "title": "Идея", "when": {"time": "11:00"}}, now=now)
     await session.commit()
@@ -97,7 +99,7 @@ async def test_open_tasks_ordering(session, make, local, now, prefs):
 
 async def test_recent(session, make, local, now):
     await make({"kind": "note", "title": "Первая"}, now=local(2026, 10, 5, 9, 0))
-    [second] = await make({"kind": "task", "title": "Вторая", "when": {"time": "18:00"}}, now=now)
+    [second] = await make({"kind": "reminder", "title": "Вторая", "when": {"time": "18:00"}}, now=now)
     [third] = await make({"kind": "note", "title": "Третья"}, now=local(2026, 10, 6, 11, 0))
     await items.delete_item(session, third.item.id, now)
     await session.commit()
@@ -111,7 +113,7 @@ async def test_recent(session, make, local, now):
 async def test_recurring_lists_active_series_with_next_occurrence(session, make, local, now, prefs):
     [daily] = await make(DAILY_9, now=now)
     [weekly] = await make(
-        {"kind": "task", "title": "Мусор", "rrule": "FREQ=WEEKLY;BYDAY=MO", "when": {"time": "08:00"}}, now=now
+        {"kind": "reminder", "title": "Мусор", "rrule": "FREQ=WEEKLY;BYDAY=MO", "when": {"time": "08:00"}}, now=now
     )
     [stopped] = await make({**DAILY_9, "title": "Остановленная"}, now=now)
     await items.stop_recurrence(session, stopped.item.id)
@@ -134,7 +136,7 @@ async def test_recurring_lists_active_series_with_next_occurrence(session, make,
 async def library(session, make, local, now):
     await make(
         {
-            "kind": "purchase",
+            "kind": "reminder",
             "title": "Купить наушники",
             "details": "buy headphones for running",
             "tags": ["электроника"],
@@ -142,7 +144,7 @@ async def library(session, make, local, now):
         now=local(2026, 10, 1, 9, 0),
     )
     await make({"kind": "link", "title": "Наушники для бега — обзор"}, now=local(2026, 10, 2, 9, 0))
-    await make({"kind": "task", "title": "Позвонить маме"}, now=local(2026, 10, 3, 9, 0))
+    await make({"kind": "reminder", "title": "Позвонить маме"}, now=local(2026, 10, 3, 9, 0))
     [old] = await make({"kind": "note", "title": "Старые наушники"}, now=local(2026, 10, 4, 9, 0))
     await items.delete_item(session, old.item.id, now)
     await session.commit()
@@ -191,9 +193,11 @@ async def test_search_ranks_better_match_first(session, make, local):
 
 @pytest.fixture
 async def dataset(session, make, local, now, prefs):
-    await make({"kind": "purchase", "title": "Купить молоко", "tags": ["еда"], "when": {"time": "lunch"}}, now=now)
-    await make({"kind": "task", "title": "Отчёт", "tags": ["работа"], "when": {"day": "+1", "time": "15:00"}}, now=now)
-    [done] = await make({"kind": "task", "title": "Сдать отчёт", "when": {"time": "12:00"}}, now=now)
+    await make({"kind": "reminder", "title": "Купить молоко", "tags": ["еда"], "when": {"time": "lunch"}}, now=now)
+    await make(
+        {"kind": "reminder", "title": "Отчёт", "tags": ["работа"], "when": {"day": "+1", "time": "15:00"}}, now=now
+    )
+    [done] = await make({"kind": "reminder", "title": "Сдать отчёт", "when": {"time": "12:00"}}, now=now)
     await items.mark_done(session, done.occurrence.id, local(2026, 10, 6, 12, 5), prefs)
     await make({"kind": "note", "title": "Идея про отпуск"}, now=now)
     await make({"kind": "note", "title": "Старая заметка"}, now=local(2026, 10, 1, 9, 0))
@@ -214,7 +218,7 @@ async def test_run_query_due_today(session, dataset, now, prefs):
 
 
 async def test_run_query_due_tomorrow_tasks(session, dataset, local, now, prefs):
-    rows = await query.run_query(session, QuerySpec(range="tomorrow", kinds=["task"]), prefs, now)
+    rows = await query.run_query(session, QuerySpec(range="tomorrow", kinds=["reminder"]), prefs, now)
     assert titles(rows) == ["Зарядка", "Отчёт"]
     assert [r.due_at for r in rows] == [local(2026, 10, 7, 9, 0), local(2026, 10, 7, 15, 0)]
 
@@ -246,7 +250,7 @@ async def test_run_query_text_status_tags_limit(session, dataset, now, prefs):
 
 
 async def test_run_query_due_without_range_orders_by_due(session, dataset, now, prefs):
-    rows = await query.run_query(session, QuerySpec(kinds=["task", "purchase"], status="open"), prefs, now)
+    rows = await query.run_query(session, QuerySpec(kinds=["reminder"], status="open"), prefs, now)
     assert titles(rows) == ["Купить молоко", "Зарядка", "Отчёт"]
 
 
@@ -272,13 +276,13 @@ async def test_run_query_open_includes_missed_instances(session, make, local, pr
 
 @pytest.fixture
 async def meetings(session, make, local, now):
-    await make({"kind": "event", "title": "Встреча с Олегом", "when": {"day": "+5", "time": "10:00"}}, now=now)
-    await make({"kind": "event", "title": "Встреча с Олегом", "when": {"day": "+1", "time": "16:00"}}, now=now)
-    await make({"kind": "task", "title": "Позвонить Олегу"}, now=now)  # default: today 19:00
-    await make({"kind": "purchase", "title": "Купить подарок"}, now=now)
-    [deleted] = await make({"kind": "event", "title": "Встреча с Олегом удалённая"}, now=now)
+    await make({"kind": "reminder", "title": "Встреча с Олегом", "when": {"day": "+5", "time": "10:00"}}, now=now)
+    await make({"kind": "reminder", "title": "Встреча с Олегом", "when": {"day": "+1", "time": "16:00"}}, now=now)
+    await make({"kind": "reminder", "title": "Позвонить Олегу"}, now=now)  # default: today 19:00
+    await make({"kind": "reminder", "title": "Купить подарок"}, now=now)
+    [deleted] = await make({"kind": "reminder", "title": "Встреча с Олегом удалённая"}, now=now)
     await items.delete_item(session, deleted.item.id, now)
-    [old] = await make({"kind": "event", "title": "Встреча с Олегом в кафе"}, now=local(2026, 7, 1, 10, 0))
+    [old] = await make({"kind": "reminder", "title": "Встреча с Олегом в кафе"}, now=local(2026, 7, 1, 10, 0))
     await items.mark_done(session, old.occurrence.id, local(2026, 7, 1, 20, 0), Prefs())
     old.item.updated_at = local(2026, 7, 1, 20, 0)
     await session.commit()
@@ -297,7 +301,7 @@ async def test_find_edit_candidates_any_word_fallback(session, meetings, now, pr
 
 
 async def test_find_edit_candidates_recent_done_items_count(session, make, local, now, prefs):
-    [c] = await make({"kind": "task", "title": "Сдать отчёт"}, now=local(2026, 9, 30, 9, 0))
+    [c] = await make({"kind": "reminder", "title": "Сдать отчёт"}, now=local(2026, 9, 30, 9, 0))
     await items.mark_done(session, c.occurrence.id, local(2026, 9, 30, 18, 0), prefs)
     await session.commit()
     assert titles(await query.find_edit_candidates(session, "отчёт", prefs, now)) == ["Сдать отчёт"]
@@ -346,7 +350,7 @@ def test_rows_for_llm_uses_local_time_and_drops_empty_fields(prefs):
     rows = [
         Row(
             item_id=7,
-            kind="purchase",
+            kind="reminder",
             title="Купить наушники",
             tags=["электроника"],
             status="open",
@@ -375,7 +379,7 @@ def test_rows_for_llm_uses_local_time_and_drops_empty_fields(prefs):
     assert query.rows_for_llm(rows, prefs) == [
         {
             "item_id": 7,
-            "kind": "purchase",
+            "kind": "reminder",
             "title": "Купить наушники",
             "status": "open",
             "tags": ["электроника"],
@@ -412,10 +416,10 @@ async def test_rows_carry_snippet_and_urls(session, make, now):
 
 async def test_list_rows_show_each_line_as_it_is_now(session, make, local, now, prefs):
     [done, deleted, someday, plain] = await make(
-        {"kind": "task", "title": "Сделано", "when": {"time": "12:00"}},
-        {"kind": "task", "title": "Удалено", "when": {"time": "13:00"}},
-        {"kind": "task", "title": "Потом", "when": {"time": "14:00"}},
-        {"kind": "task", "title": "Обычное", "when": {"time": "15:00"}},
+        {"kind": "reminder", "title": "Сделано", "when": {"time": "12:00"}},
+        {"kind": "reminder", "title": "Удалено", "when": {"time": "13:00"}},
+        {"kind": "reminder", "title": "Потом", "when": {"time": "14:00"}},
+        {"kind": "reminder", "title": "Обычное", "when": {"time": "15:00"}},
         now=now,
     )
     await items.mark_done(session, done.occurrence.id, now, prefs)
@@ -455,7 +459,7 @@ async def test_list_rows_of_a_series_keep_the_listed_instance(session, make, loc
 async def test_list_rows_count_the_steps_of_a_parent(session, make, now):
     [parent] = await make(
         {
-            "kind": "task",
+            "kind": "reminder",
             "title": "Переезд",
             "when": {"day": "SA"},
             "steps": [{"title": "Упаковать"}, {"title": "Ключи"}],

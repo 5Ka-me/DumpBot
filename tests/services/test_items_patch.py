@@ -10,9 +10,9 @@ import pytest
 from dumpbot.ai.schemas import EditPatch, When
 from dumpbot.services import items, query
 
-DAILY_9 = {"kind": "task", "title": "Зарядка", "rrule": "FREQ=DAILY", "when": {"time": "09:00"}}
-WEEKLY_MO_9 = {"kind": "task", "title": "Вынести мусор", "rrule": "FREQ=WEEKLY;BYDAY=MO", "when": {"time": "09:00"}}
-MEETING = {"kind": "event", "title": "Встреча с Олегом", "when": {"time": "15:00"}}
+DAILY_9 = {"kind": "reminder", "title": "Зарядка", "rrule": "FREQ=DAILY", "when": {"time": "09:00"}}
+WEEKLY_MO_9 = {"kind": "reminder", "title": "Вынести мусор", "rrule": "FREQ=WEEKLY;BYDAY=MO", "when": {"time": "09:00"}}
+MEETING = {"kind": "reminder", "title": "Встреча с Олегом", "when": {"time": "15:00"}}
 
 
 def patch(**kwargs) -> EditPatch:
@@ -149,7 +149,7 @@ async def test_past_date_keeps_date_without_reminders(session, make, local, now,
 
 
 async def test_reschedule_reopens_done_item(session, make, local, now, prefs):
-    [c] = await make({"kind": "task", "title": "Отчёт", "when": {"time": "12:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Отчёт", "when": {"time": "12:00"}}, now=now)
     await items.mark_done(session, c.occurrence.id, now, prefs)
     result = await items.apply_patch(session, c.item.id, patch(when={"day": "+1", "time": "12:00"}), prefs, now)
     assert c.item.status == "open"
@@ -246,7 +246,7 @@ async def test_stop_recurrence(session, make, now, prefs):
 
 
 async def test_rrule_turns_one_off_into_series(session, make, occurrences_of, reminders_of, local, now, prefs):
-    [c] = await make({"kind": "event", "title": "Планёрка", "when": {"day": "FR", "time": "15:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Планёрка", "when": {"day": "FR", "time": "15:00"}}, now=now)
     assert c.occurrence.due_at == local(2026, 10, 9, 15, 0)
     result = await items.apply_patch(session, c.item.id, patch(rrule="FREQ=WEEKLY"), prefs, now)
     item = c.item
@@ -265,7 +265,7 @@ async def test_rrule_turns_one_off_into_series(session, make, occurrences_of, re
 
 async def test_rrule_until_a_date_in_the_text_does_not_start_there(session, make, local, now, prefs):
     # "каждый понедельник до 17 декабря": the date ends the series; it starts from the item's own date (review)
-    [c] = await make({"kind": "event", "title": "Планёрка", "when": {"day": "+1", "time": "15:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Планёрка", "when": {"day": "+1", "time": "15:00"}}, now=now)
     edit = patch(rrule="FREQ=WEEKLY;BYDAY=MO;UNTIL=20261217T235959", when={"text": "каждый понедельник до 17 декабря"})
     result = await items.apply_patch(session, c.item.id, edit, prefs, now)
     assert result.warnings == []
@@ -273,7 +273,7 @@ async def test_rrule_until_a_date_in_the_text_does_not_start_there(session, make
 
 
 async def test_rrule_with_a_start_the_model_read_as_d17_starts_on_the_texts_date(session, make, local, now, prefs):
-    [c] = await make({"kind": "event", "title": "Планёрка", "when": {"day": "+1", "time": "15:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Планёрка", "when": {"day": "+1", "time": "15:00"}}, now=now)
     edit = patch(rrule="FREQ=WEEKLY;BYDAY=MO", when={"text": "с 17 декабря по понедельникам", "day": "d17"})
     result = await items.apply_patch(session, c.item.id, edit, prefs, now)
     assert result.occurrence.due_at == local(2026, 12, 21, 15, 0)
@@ -281,7 +281,7 @@ async def test_rrule_with_a_start_the_model_read_as_d17_starts_on_the_texts_date
 
 async def test_rrule_of_an_item_with_a_lead_repeats_the_stated_time(session, make, occurrences_of, local, now, prefs):
     # "Планёрка (15:00)" notified at 14:45, then "повторяй каждую неделю": the series is at 15:00, each due 14:45.
-    spec = {"kind": "event", "title": "Планёрка (15:00)", "when": {"day": "FR", "time": "15:00"}, "lead": [15]}
+    spec = {"kind": "reminder", "title": "Планёрка (15:00)", "when": {"day": "FR", "time": "15:00"}, "lead": [15]}
     [c] = await make(spec, now=now)
     assert c.occurrence.due_at == local(2026, 10, 9, 14, 45)
     result = await items.apply_patch(session, c.item.id, patch(rrule="FREQ=WEEKLY"), prefs, now)
@@ -292,7 +292,7 @@ async def test_rrule_of_an_item_with_a_lead_repeats_the_stated_time(session, mak
 
 
 async def test_rrule_with_time(session, make, reminders_of, local, now, prefs):
-    [c] = await make({"kind": "task", "title": "Полить цветы"}, now=now)  # default 19:00 today
+    [c] = await make({"kind": "reminder", "title": "Полить цветы"}, now=now)  # default 19:00 today
     result = await items.apply_patch(
         session,
         c.item.id,
@@ -311,7 +311,7 @@ async def test_rrule_with_time(session, make, reminders_of, local, now, prefs):
 
 
 async def test_rrule_without_time_on_default_item_stays_default(session, make, local, now, prefs):
-    [c] = await make({"kind": "task", "title": "Полить цветы"}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Полить цветы"}, now=now)
     result = await items.apply_patch(session, c.item.id, patch(rrule="FREQ=DAILY"), prefs, now)
     assert (result.occurrence.due_at, result.occurrence.precision) == (local(2026, 10, 6, 19, 0), "default")
     assert fires(result) == [(local(2026, 10, 6, 19, 0), 0, True)]
@@ -331,7 +331,7 @@ async def test_rrule_replacement_drops_old_instances(session, make, occurrences_
 
 
 async def test_done_and_rrule_on_overdue_one_off(session, make, occurrences_of, local, now, prefs):
-    [c] = await make({"kind": "task", "title": "Полить цветы", "when": {"day": "MO", "time": "15:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Полить цветы", "when": {"day": "MO", "time": "15:00"}}, now=now)
     wednesday = local(2026, 10, 14, 10, 0)  # the Monday 12 Oct instance is overdue
     result = await items.apply_patch(session, c.item.id, patch(action="done", rrule="FREQ=WEEKLY"), prefs, wednesday)
     assert c.item.status == "open"
@@ -344,7 +344,7 @@ async def test_done_and_rrule_on_overdue_one_off(session, make, occurrences_of, 
 
 
 async def test_done_ahead_of_time_and_rrule_starts_after_it(session, make, occurrences_of, local, now, prefs):
-    [c] = await make({"kind": "task", "title": "Полить цветы", "when": {"day": "FR", "time": "15:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Полить цветы", "when": {"day": "FR", "time": "15:00"}}, now=now)
     result = await items.apply_patch(session, c.item.id, patch(action="done", rrule="FREQ=WEEKLY"), prefs, now)
     assert [(o.due_at, o.status) for o in await occurrences_of(c.item.id)] == [
         (local(2026, 10, 9, 15, 0), "done"),
@@ -376,7 +376,7 @@ async def test_task_without_time_to_idea_drops_the_default_reminder(
     session, make, reminders_of, occurrences_of, local, now, prefs
 ):
     # «Открыть кофейню» filed as a task without a time (today 19:00), then «это идея»: no 19:00 ping, not overdue.
-    [c] = await make({"kind": "task", "title": "Открыть кофейню"}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Открыть кофейню"}, now=now)
     assert (c.occurrence.precision, len(c.reminders)) == ("default", 1)
 
     result = await items.apply_patch(session, c.item.id, patch(kind="idea"), prefs, now)
@@ -390,13 +390,13 @@ async def test_task_without_time_to_idea_drops_the_default_reminder(
     assert (agenda.open, agenda.overdue) == ([], [])
 
     # Back to a task: a fresh default reminder.
-    again = await items.apply_patch(session, c.item.id, patch(kind="task"), prefs, now)
+    again = await items.apply_patch(session, c.item.id, patch(kind="reminder"), prefs, now)
     assert (again.occurrence.status, again.occurrence.precision) == ("open", "default")
     assert fires(again) == [(local(2026, 10, 6, 19, 0), 0, True)]
 
 
 async def test_kind_change_with_a_new_time_keeps_it(session, make, local, now, prefs):
-    [c] = await make({"kind": "task", "title": "Открыть кофейню"}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Открыть кофейню"}, now=now)
     result = await items.apply_patch(
         session, c.item.id, patch(kind="idea", when={"day": "+1", "time": "12:00"}), prefs, now
     )
@@ -405,10 +405,18 @@ async def test_kind_change_with_a_new_time_keeps_it(session, make, local, now, p
 
 async def test_kind_to_actionable_gets_default_reminder(session, make, local, now, prefs):
     [c] = await make({"kind": "note", "title": "Купить молоко"}, now=now)
-    result = await items.apply_patch(session, c.item.id, patch(kind="purchase"), prefs, now)
-    assert c.item.kind == "purchase"
+    result = await items.apply_patch(session, c.item.id, patch(kind="reminder"), prefs, now)
+    assert c.item.kind == "reminder"
     assert (result.occurrence.due_at, result.occurrence.precision) == (local(2026, 10, 6, 19, 0), "default")
     assert fires(result) == [(local(2026, 10, 6, 19, 0), 0, True)]
+
+
+async def test_legacy_kind_in_a_patch_becomes_a_reminder(session, make, local, now, prefs):
+    """task / event / purchase were merged into one reminder kind; an old name still works."""
+    [c] = await make({"kind": "note", "title": "Купить молоко"}, now=now)
+    result = await items.apply_patch(session, c.item.id, patch(kind="purchase"), prefs, now)
+    assert c.item.kind == "reminder"
+    assert (result.occurrence.due_at, result.occurrence.precision) == (local(2026, 10, 6, 19, 0), "default")
 
 
 async def test_title_and_tags_do_not_touch_reminders(session, make, now, prefs):
@@ -458,7 +466,7 @@ async def test_attributes_stay_loaded_after_edits(session, make, now, prefs):
     result = await items.apply_patch(
         session, item_id, patch(title="Новая встреча", when={"time": "17:00"}, tags_add=["x"]), prefs, now
     )
-    await items.set_kind(session, item_id, "task")
+    await items.set_kind(session, item_id, "reminder")
     await items.mark_done(session, result.occurrence.id, now, prefs)
     await session.flush()
     for obj in (result.item, result.occurrence, *result.reminders):
@@ -478,7 +486,7 @@ async def test_unknown_item(session, prefs, now):
 async def test_moved_is_another_day_not_another_hour(session, make, now, prefs):
     """The stale-items check counts moves to another day: «не в 10, а в 11» is no move, «на пятницу» is; a first
     date for an item that had none (the bot's 19:00) is no move either."""
-    [c] = await make({"kind": "event", "title": "Врач", "when": {"day": "+1", "time": "10:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Врач", "when": {"day": "+1", "time": "10:00"}}, now=now)
     hour = await items.apply_patch(session, c.item.id, EditPatch(when=When(text="в 11", time="11:00")), prefs, now)
     assert hour.moved is False
     day = await items.apply_patch(session, c.item.id, EditPatch(when=When(text="в пятницу", day="FR")), prefs, now)
@@ -486,6 +494,6 @@ async def test_moved_is_another_day_not_another_hour(session, make, now, prefs):
     title = await items.apply_patch(session, c.item.id, EditPatch(title="Врач-терапевт"), prefs, now)
     assert title.moved is False
 
-    [u] = await make({"kind": "task", "title": "Отчёт"}, now=now)
+    [u] = await make({"kind": "reminder", "title": "Отчёт"}, now=now)
     first = await items.apply_patch(session, u.item.id, EditPatch(when=When(text="завтра", day="+1")), prefs, now)
     assert first.moved is False

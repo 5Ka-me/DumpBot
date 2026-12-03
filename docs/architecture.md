@@ -17,7 +17,7 @@
 ```
 Telegram ──long polling──► aiogram Dispatcher
                               │  OwnerOnly middleware (whitelist OWNER_ID)
-                              │  routers: commands → settings/edit FSM → callbacks → capture (catch-all)
+                              │  routers: commands → settings/edit FSM → german → callbacks → capture (catch-all)
                               ▼
           capture: save RawMessage (idempotent) → react 👀 → enqueue job → wake worker      (быстро, без ИИ)
                               │
@@ -128,6 +128,8 @@ src/dumpbot/
     ingest.py              Message → RawMessage, постановка в очередь                                [workers]
     processor.py           обработчики задач очереди                                                  [workers]
     digest.py              данные для дайджестов и обзора недели                                      [workers]
+    modes.py               режим бота (напоминание / свалка / немецкий) в app_state, 5 минут          [german]
+    german.py german_jobs.py  немецкий: словарь, очередь, ответы, статистика; задачи de_*           [german]
   workers/
     jobs.py                enqueue/claim/JobWorker/RetryLater                                         [workers]
     scheduler.py           Scheduler                                                                  [workers]
@@ -137,12 +139,14 @@ src/dumpbot/
     cards.py               карточка + CardExtras (чек-лист, похожие, родитель), 🎉 после закрытия шагов   [bot]
     lists.py               списки с [✅ N]: /today, /tasks, дайджесты; перерисовка по кнопкам сообщения     [bot]
     journal.py             middlewares журнала: команды (CommandJournal), кнопки (ButtonJournal)        [bot]
-    routers/ commands.py capture.py callbacks.py settings.py edit.py                                 [bot]
+    routers/ commands.py capture.py callbacks.py settings.py edit.py german.py                       [bot]
+    german_views.py        тексты и кнопки немецкого                                                 [german]
   web/                     Mini App: server.py (aiohttp, статика, WebServer) auth.py (initData) http.py  [web]
                            api_lists.py api_items.py api_inbox.py files.py (превью, LRU) serialize.py
 migrations/  alembic (0001 initial, 0002 item periods, 0003 subtasks + item_links, 0004 mini app,      [infra]
              0005 notification time: данные — «за 5 минут» → само время, явные «за …» → время записи,
-             0006 downtime: таблица app_state, reminders.held_from; 0007 events: журнал действий)
+             0006 downtime: таблица app_state, reminders.held_from; 0007 events: журнал действий;
+             0008 german: de_words, de_exercises, de_answers; 0009 reminder kind: task/event/purchase → reminder)
 whisper/     app.py Dockerfile requirements.txt — локальный Whisper (compose profile whisper)        [infra]
 tailscale/   serve.json — Funnel для Mini App (compose profile miniapp)                              [infra]
 webapp/      фронтенд Mini App: src/ (api, lib, screens, components) mock/ (мок-API для dev и тестов)   [webapp]
@@ -162,7 +166,8 @@ tests/<area>/test_*.py                                                          
 (и могут реэкспортировать: `from dumpbot.dto import Resolution` в `timeresolve.py` и т.п.), а не объявляют заново.
 Ниже их поля приведены для справки.
 
-Общие типы: `Prefs` (`domain/prefs.py`), `Kind`, `SourceKind`, `Precision`, `ACTIONABLE` (`domain/kinds.py`),
+Общие типы: `Prefs` (`domain/prefs.py`), `Kind` (`reminder` + виды свалки; `task`/`event`/`purchase` с миграции
+0009 — `reminder`, `normalize_kind`), `SourceKind`, `Precision`, `ACTIONABLE` (`domain/kinds.py`),
 `Extraction`, `ExtractedItem`, `When`, `QuerySpec`, `EditPatch`, `Ask`, `ImageInfo` (`ai/schemas.py`),
 ORM-модели (`db/models.py`), `AppContext` (`context.py`), `utcnow()` (`clock.py`).
 
@@ -1396,10 +1401,15 @@ def help_text() -> str
 
 ### 4.19 bot/routers  [bot]
 
-Порядок: `commands` → `settings` (FSM-ввод) → `edit` (FSM-ввод) → `callbacks` → `capture` (всё остальное).
+Порядок: `commands` → `settings` (FSM-ввод) → `edit` (FSM-ввод) → `german` (кнопки `DeCb`) → `callbacks` →
+`capture` (всё остальное). Режимы и немецкий — [features/german.md](features/german.md): `capture` сначала
+отдаёт reply на задание / ответ бота немецкого / подсказку времени в `routers/german.py`, затем `route_mode`:
+хештег режима переключает его, текст в режиме `de` — job `de_answer`, иначе режим пишется в
+`raw_json["_mode"]` = {mode, explicit} и доходит до ИИ строкой `MODE reminder|dump` (`extract.apply_mode` правит
+виды записей после ответа модели).
 
 Команды (`set_my_commands` со scope владельца): `/today`, `/tasks`, `/someday`, `/recent`, `/search <текст>`,
-`/ask <вопрос>`, `/recurring`, `/settings`, `/usage`, `/help`, `/start`. Неизвестная команда → подсказка.
+`/ask <вопрос>`, `/recurring`, `/settings`, `/usage`, `/de`, `/help`, `/start`. Неизвестная команда → подсказка.
 `/start` при `OWNER_ID=0`: отвечает любому «Твой Telegram ID: N — впиши его в .env как OWNER_ID и перезапусти».
 
 `capture`: всё, что не команда. `?…` → force_query. Reply разбирается по тому, на что он: сообщение бота с item_id

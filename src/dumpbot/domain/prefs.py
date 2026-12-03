@@ -71,6 +71,11 @@ class Prefs(BaseModel):
     # Without LOCAL_STT_URL every mode works as "chutes".
     stt_mode: SttMode = "auto"
 
+    # German exercises (docs/features/german.md §2): automatic ones at these times when enabled; the current level.
+    de_enabled: bool = False
+    de_level: int = Field(1, ge=1, le=5)
+    de_times: list[time] = Field(default_factory=lambda: [time(9, 30), time(13, 0), time(19, 0)], max_length=6)
+
     # Older due reminders are marked missed, not sent. Bounded: the scheduler adds it to every due time as a timedelta.
     missed_grace_minutes: int = Field(360, ge=1, le=MISSED_GRACE_MAX)
 

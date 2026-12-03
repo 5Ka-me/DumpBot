@@ -66,7 +66,7 @@ from dumpbot.ai.schemas import MAX_RELATED, MAX_STEPS, EditPatch, ExtractedItem,
 from dumpbot.db.models import Item, ItemLink, Occurrence, RawMessage, Reminder, UserSettings
 from dumpbot.domain import recurrence, timeresolve
 from dumpbot.domain.fmt import MONTHS_SHORT, WEEKDAYS_SHORT, fmt_date, fmt_time
-from dumpbot.domain.kinds import ACTIONABLE, KINDS, Precision, SourceKind
+from dumpbot.domain.kinds import ACTIONABLE, KINDS, Precision, SourceKind, normalize_kind
 from dumpbot.domain.prefs import Prefs
 from dumpbot.dto import CreatedItem, PatchResult, ReminderPlan, Resolution
 from dumpbot.services.related import sharing_subject
@@ -122,7 +122,7 @@ SUPERSEDED_AFTER: Final = timedelta(hours=12)
 MAX_LEAD_MINUTES: Final = 43200  # 30 days, same cap as the AI schema
 _HHMM_RE: Final = re.compile(r"^\d{2}:\d{2}$")
 _LOCAL_FMT: Final = "%Y-%m-%d %H:%M"
-STEP_KIND: Final = "task"  # every step of a checklist is a task
+STEP_KIND: Final = "reminder"  # every step of a checklist is a reminder
 MAX_CHECKLIST: Final = 20  # steps of one checklist added by hand (the AI gives at most MAX_STEPS)
 _EVENTS_KEY: Final = "dumpbot.parent_events"  # Session.info key of ParentEvents
 WARN_CHECKLIST_RRULE: Final = "задача с шагами не повторяется: отметки шагов были бы общими для всех раз"
@@ -955,6 +955,7 @@ async def remove_reminders(
 
 async def set_kind(session: AsyncSession, item_id: int, kind: str) -> Item:
     """Change the category. Existing occurrences and reminders are kept as they are."""
+    kind = normalize_kind(kind)
     if kind not in KINDS:
         raise ValueError(f"unknown kind: {kind}")
     item = await _get_item(session, item_id)

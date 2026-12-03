@@ -33,7 +33,7 @@ def test_parent_card_lists_its_steps_with_a_toggle_each(make_item, prefs, now, a
         "☑ 1. Упаковать вещи",
         "☐ 2. Заказать &lt;машину&gt; · чт 8 окт 15:00",
         "☐ 3. Отдать ключи · пт 9 окт",
-        "🏷 Задача",
+        "🏷 Напоминание",
     ]
     assert buttons(kb) == [
         ("☑ 1", SubCb(a="undo", id=BIG + 1).pack()),
@@ -51,7 +51,7 @@ def test_eight_steps_make_two_rows_of_toggles(make_item, prefs, now, check_view)
     assert [len(row) for row in kb.inline_keyboard[:2]] == [4, 4]
 
 
-def test_split_button_only_for_an_open_top_level_task_without_steps(make_item, prefs, now, at, buttons):
+def test_split_button_only_for_an_open_top_level_reminder_without_steps(make_item, prefs, now, at, buttons):
     def labels(item, extras=NO_EXTRAS):
         return [text for text, _ in buttons(views.item_card(item, None, [], prefs, now, extras=extras)[1])]
 
@@ -60,7 +60,9 @@ def test_split_button_only_for_an_open_top_level_task_without_steps(make_item, p
         views.item_card(make_item(), None, [], prefs, now, extras=CardExtras())[1]
     )
     assert "🪄 Разбить на шаги" not in labels(make_item(), CardExtras(steps=_steps(at)))
-    assert "🪄 Разбить на шаги" not in labels(make_item(kind="purchase"))
+    # every reminder (to do, attend or buy) can be split; the dump's kinds cannot
+    assert "🪄 Разбить на шаги" in labels(make_item(kind="reminder", title="Купить чехол"))
+    assert "🪄 Разбить на шаги" not in labels(make_item(kind="idea"))
     assert "🪄 Разбить на шаги" not in labels(make_item(status="done"))
     assert "🪄 Разбить на шаги" not in labels(make_item(rrule="FREQ=DAILY", rec_active=True))
     assert "🪄 Разбить на шаги" not in labels(make_item(parent_id=5, position=1))
@@ -70,11 +72,11 @@ def test_split_button_only_for_an_open_top_level_task_without_steps(make_item, p
 
 def test_related_line_and_button(make_item, prefs, now, at, check_view, buttons):
     refs = (
-        RelatedRef(item_id=7, kind="purchase", title="Купить наушники <Sony>", created_at=at(2026, 9, 12, 10, 0)),
+        RelatedRef(item_id=7, kind="reminder", title="Купить наушники <Sony>", created_at=at(2026, 9, 12, 10, 0)),
         RelatedRef(item_id=8, kind="note", title="Чехол", created_at=at(2025, 8, 3, 10, 0)),
         RelatedRef(item_id=9, kind="note", title="Ещё одно", created_at=at(2025, 1, 1, 10, 0)),
     )
-    item = make_item(kind="purchase", title="Купить чехол")
+    item = make_item(kind="reminder", title="Купить чехол")
     text, kb = check_view(views.item_card(item, None, [], prefs, now, extras=CardExtras(related=refs)))
     assert "🔗 похоже на: «Купить наушники &lt;Sony&gt;» (12 сен), «Чехол» (3 авг 2025) и ещё 1" in text.split("\n")
     assert ("🔗 Похожее", ItemCb(a="rel", id=1).pack()) in buttons(kb)
@@ -101,7 +103,7 @@ def test_rows_name_the_parent_or_count_the_steps(make_row, prefs, now, at, check
         make_row(item_id=1, title="Переезд", steps_done=2, steps_total=5, due_at=at(2026, 10, 10, 10, 0)),
         make_row(item_id=3, title="Уборка", rrule="FREQ=WEEKLY", steps_done=0, steps_total=2),
     ]  # fmt: skip
-    text, _ = check_view(views.rows_list("📋 Открытые задачи", rows, prefs, now))
+    text, _ = check_view(views.rows_list("📋 Открытые напоминания", rows, prefs, now))
     assert text.split("\n")[1:] == [
         "• чт 8 окт 15:00 · 📌 Заказать машину (из «Переезд &amp; co»)",
         "• сб 10 окт 10:00 · 📌 Переезд (2/5)",

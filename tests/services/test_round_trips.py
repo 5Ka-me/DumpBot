@@ -37,7 +37,7 @@ async def test_the_lexeme_array_is_what_subject_lexemes_returns(session):
 
 async def test_related_candidates_take_one_statement(session, engine, make, now):
     meter.install(engine)
-    await make({"kind": "purchase", "title": "Купить наушники Sony"}, {"kind": "note", "title": "Погода"}, now=now)
+    await make({"kind": "reminder", "title": "Купить наушники Sony"}, {"kind": "note", "title": "Погода"}, now=now)
     with meter.measure(trace=True) as m:
         rows = await query.related_candidates(session, "ещё одни наушники", now)
     assert [r.title for r in rows] == ["Купить наушники Sony"]
@@ -55,8 +55,8 @@ async def test_all_items_of_a_message_go_in_one_insert_per_table(session, engine
     when = {"text": "в 18", "time": "18:00"}
     with meter.measure(trace=True) as m:
         created = await make(
-            {"kind": "task", "title": "Купить молоко", "when": when},
-            {"kind": "task", "title": "Купить хлеб", "when": when},
+            {"kind": "reminder", "title": "Купить молоко", "when": when},
+            {"kind": "reminder", "title": "Купить хлеб", "when": when},
             {"kind": "note", "title": "Хлеб был чёрствый"},
             now=now,
         )
@@ -73,7 +73,7 @@ async def test_all_items_of_a_message_go_in_one_insert_per_table(session, engine
 
 async def test_steps_come_with_their_parent_in_one_insert(session, make, now):
     [parent] = await make(
-        {"kind": "task", "title": "Переезд", "steps": [{"title": "Коробки"}, {"title": "Машина"}]}, now=now
+        {"kind": "reminder", "title": "Переезд", "steps": [{"title": "Коробки"}, {"title": "Машина"}]}, now=now
     )
     assert [s.item.title for s in parent.steps] == ["Коробки", "Машина"]
     assert {s.item.parent_id for s in parent.steps} == {parent.item.id}
@@ -82,7 +82,7 @@ async def test_steps_come_with_their_parent_in_one_insert(session, make, now):
 
 async def test_the_snapshot_is_one_query(session, engine, make, now, prefs):
     meter.install(engine)
-    [c] = await make({"kind": "task", "title": "Купить молоко", "when": {"text": "в 18", "time": "18:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Купить молоко", "when": {"text": "в 18", "time": "18:00"}}, now=now)
     session.expunge_all()
     with meter.measure(trace=True) as m:
         snap = await items.item_snapshot(session, c.item.id, prefs, now)
@@ -95,7 +95,7 @@ async def test_the_snapshot_is_one_query(session, engine, make, now, prefs):
 async def test_card_extras_without_the_transcript(session, engine, make, now, new_raw):
     meter.install(engine)
     raw = await new_raw("купить молоко")
-    [c] = await make({"kind": "task", "title": "Купить молоко"}, now=now, raw=raw)
+    [c] = await make({"kind": "reminder", "title": "Купить молоко"}, now=now, raw=raw)
     with meter.measure(trace=True) as m:
         await query.card_extras(session, c.item)
     assert len(kinds(m)) == 3

@@ -38,7 +38,7 @@ def _buttons(message: dict) -> list[str]:
 async def test_the_stale_question_follows_the_morning_digest(
     ctx, make_items, local, bot, sessionmaker, db, bot_messages
 ) -> None:
-    [card] = await make_items({"kind": "task", "title": "Сделать карту"}, now=local(2026, 10, 1, 8))
+    [card] = await make_items({"kind": "reminder", "title": "Сделать карту"}, now=local(2026, 10, 1, 8))
     await _shown(sessionmaker, card.item.id, local(2026, 10, 6, 9))
 
     await Scheduler(ctx).tick(local(2026, 10, 6, 9, 0))
@@ -55,7 +55,7 @@ async def test_the_stale_question_follows_the_morning_digest(
 
 async def test_at_most_one_question_a_day(ctx, make_items, local, bot, sessionmaker, get) -> None:
     first, second = [
-        (await make_items({"kind": "task", "title": t}, now=local(2026, 10, 1, 8)))[0] for t in ("Первое", "Второе")
+        (await make_items({"kind": "reminder", "title": t}, now=local(2026, 10, 1, 8)))[0] for t in ("Первое", "Второе")
     ]
     for created in (first, second):
         await _shown(sessionmaker, created.item.id, local(2026, 10, 6, 9))
@@ -76,7 +76,7 @@ async def test_at_most_one_question_a_day(ctx, make_items, local, bot, sessionma
 async def test_no_question_before_the_morning_digest_nor_in_quiet_hours(
     ctx, set_prefs, make_items, local, bot, sessionmaker
 ) -> None:
-    [card] = await make_items({"kind": "task", "title": "Сделать карту"}, now=local(2026, 10, 1, 8))
+    [card] = await make_items({"kind": "reminder", "title": "Сделать карту"}, now=local(2026, 10, 1, 8))
     await _shown(sessionmaker, card.item.id, local(2026, 10, 6, 8))
     await Scheduler(ctx).tick(local(2026, 10, 6, 8, 30))  # out of quiet hours, but before the 09:00 digest
     assert bot.sent == []
@@ -92,7 +92,7 @@ async def test_the_question_of_a_span_item_puts_it_into_that_morning_digest(
     ctx, make_items, local, bot, sessionmaker
 ) -> None:
     [created] = await make_items(
-        {"kind": "task", "title": "Raspberry Pi", "when": {"period": "next_week"}}, now=local(2026, 10, 4, 8)
+        {"kind": "reminder", "title": "Raspberry Pi", "when": {"period": "next_week"}}, now=local(2026, 10, 4, 8)
     )
     await _shown(sessionmaker, created.item.id, local(2026, 10, 7, 9))
 
@@ -119,14 +119,14 @@ async def test_without_a_candidate_the_next_look_waits(ctx, make_items, local, b
     await scheduler.tick(at)
     await scheduler.tick(at + timedelta(minutes=1))
     assert len(looks) == 1
-    [card] = await make_items({"kind": "task", "title": "Сделать карту"}, now=local(2026, 10, 1, 8))
+    [card] = await make_items({"kind": "reminder", "title": "Сделать карту"}, now=local(2026, 10, 1, 8))
     await _shown(sessionmaker, card.item.id, at)
     await scheduler.tick(at + STALE_CHECK_EVERY)
     assert len(looks) == 2 and bot.sent[-1]["text"].startswith("🕸")
 
 
 async def test_a_failed_question_is_asked_again(ctx, make_items, local, bot, sessionmaker, db, get) -> None:
-    [card] = await make_items({"kind": "task", "title": "Сделать карту"}, now=local(2026, 10, 1, 8))
+    [card] = await make_items({"kind": "reminder", "title": "Сделать карту"}, now=local(2026, 10, 1, 8))
     await _shown(sessionmaker, card.item.id, local(2026, 10, 6, 10))
     bot.fail("send_message", TelegramNetworkError(method=SendMessage(chat_id=OWNER, text="x"), message="timeout"))
 
@@ -145,7 +145,7 @@ async def test_a_failed_question_is_asked_again(ctx, make_items, local, bot, ses
 async def test_the_weekly_review_on_sunday_evening(ctx, set_prefs, make_items, local, bot, db, bot_messages) -> None:
     await set_prefs(digest_morning_enabled=False, digest_evening_enabled=False)
     [week] = await make_items(
-        {"kind": "task", "title": "След. неделя", "when": {"period": "next_week"}}, now=local(2026, 10, 6, 8)
+        {"kind": "reminder", "title": "След. неделя", "when": {"period": "next_week"}}, now=local(2026, 10, 6, 8)
     )
     [idea] = await make_items(
         {"kind": "idea", "title": "Испанский", "when": {"period": "someday"}}, now=local(2026, 10, 6, 8)

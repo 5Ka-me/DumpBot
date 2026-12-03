@@ -24,7 +24,7 @@ MOVE = {
     "intent": "save",
     "items": [
         {
-            "kind": "task",
+            "kind": "reminder",
             "title": "Переезд",
             "when": {"text": "в субботу", "day": "SA"},
             "steps": [
@@ -83,7 +83,7 @@ async def test_move_checklist_to_all_steps_done(e2e: Any) -> None:
         "☐ 2. Заказать машину · чт 8 окт 15:00",
         "☐ 3. Перевезти вещи",
         "☐ 4. Отдать ключи",
-        "🏷 Задача",
+        "🏷 Напоминание",
     ]
     assert labels(card) == ["☐ 1", "☐ 2", "☐ 3", "☐ 4", "✏️ Изменить", "🔕 Без напоминания", "🗑 Удалить"]
     parent = await e2e.item("Переезд")
@@ -162,7 +162,7 @@ async def test_move_checklist_to_all_steps_done(e2e: Any) -> None:
 async def test_split_button_turns_the_card_into_a_checklist(e2e: Any) -> None:
     e2e.ai.script(
         "сделать ремонт на кухне",
-        {"intent": "save", "items": [{"kind": "task", "title": "Ремонт на кухне", "details": "до Нового года"}]},
+        {"intent": "save", "items": [{"kind": "reminder", "title": "Ремонт на кухне", "details": "до Нового года"}]},
     )
     e2e.ai.script_split(
         "Ремонт на кухне",
@@ -177,7 +177,7 @@ async def test_split_button_turns_the_card_into_a_checklist(e2e: Any) -> None:
     assert lines[2:6] == ["📋 Шаги: 0/3", "☐ 1. Выбрать плитку", "☐ 2. Найти мастера", "☐ 3. Купить материалы"]
     assert "🪄 Разбить на шаги" not in labels(edit)
     [request] = e2e.ai.split_requests()
-    assert request.task == {"kind": "task", "title": "Ремонт на кухне", "details": "до Нового года"} | {
+    assert request.task == {"kind": "reminder", "title": "Ремонт на кухне", "details": "до Нового года"} | {
         "due_local": "2026-10-06 19:00"
     }
     assert request.line("NOTE ") is None
@@ -188,12 +188,12 @@ async def test_split_button_turns_the_card_into_a_checklist(e2e: Any) -> None:
 
     # a second press on the old button: the item has steps already
     await press(e2e, card, card.button("i:split:"))
-    assert e2e.tg.toasts()[-1] == "У задачи уже есть шаги"
+    assert e2e.tg.toasts()[-1] == "У напоминания уже есть шаги"
     assert len(e2e.ai.split_requests()) == 1
 
 
 async def test_split_by_a_reply_to_the_card(e2e: Any) -> None:
-    e2e.ai.script("подготовиться к отпуску", {"intent": "save", "items": [{"kind": "task", "title": "Отпуск"}]})
+    e2e.ai.script("подготовиться к отпуску", {"intent": "save", "items": [{"kind": "reminder", "title": "Отпуск"}]})
     e2e.ai.script("разбей на шаги, начни с билетов", {"intent": "edit", "edit": {"action": "split"}})
     e2e.ai.script_split("Отпуск", {"steps": [{"title": "Купить билеты"}, {"title": "Забронировать отель"}]})
     card = await e2e.card_for(e2e.tg.push_message("подготовиться к отпуску"))
@@ -210,7 +210,7 @@ async def test_split_by_a_reply_to_the_card(e2e: Any) -> None:
 
 async def test_related_earlier_item_line_and_button(e2e: Any) -> None:
     e2e.ai.script(
-        "купить наушники Sony", {"intent": "save", "items": [{"kind": "purchase", "title": "Купить наушники Sony"}]}
+        "купить наушники Sony", {"intent": "save", "items": [{"kind": "reminder", "title": "Купить наушники Sony"}]}
     )
     first = await e2e.card_for(e2e.tg.push_message("купить наушники Sony"))
     await e2e.idle()
@@ -222,22 +222,22 @@ async def test_related_earlier_item_line_and_button(e2e: Any) -> None:
         ids = [c["id"] for c in candidates] + [999999]  # an id it was not shown is dropped
         return {
             "intent": "save",
-            "items": [{"kind": "purchase", "title": "Купить чехол для наушников Sony", "related": ids}],
+            "items": [{"kind": "reminder", "title": "Купить чехол для наушников Sony", "related": ids}],
         }
 
     e2e.clock.set(local(2026, 10, 7, 12, 0))
     e2e.ai.script("купить чехол для наушников Sony", related)
     card = await e2e.card_for(e2e.tg.push_message("купить чехол для наушников Sony"))
     line = e2e.ai.extraction_requests()[1].line("RELATED CANDIDATES ")
-    shown = [{"id": old.id, "kind": "purchase", "title": "Купить наушники Sony", "date": "2026-10-06"}]
+    shown = [{"id": old.id, "kind": "reminder", "title": "Купить наушники Sony", "date": "2026-10-06"}]
     assert line == "RELATED CANDIDATES " + json.dumps(shown, ensure_ascii=False, separators=(",", ":"))
     assert "🔗 похоже на: «Купить наушники Sony» (6 окт)" in card.text.split("\n")
-    assert labels(card) == ["✏️ Изменить", "🔕 Без напоминания", "🗑 Удалить", "🔗 Похожее"]
+    assert labels(card) == ["✏️ Изменить", "🔕 Без напоминания", "🗑 Удалить", "🪄 Разбить на шаги", "🔗 Похожее"]
 
     sent_before = len(e2e.tg.sent)
     e2e.tg.push_callback(card, card.button("i:rel:"))
     [related_card] = await e2e.wait(lambda: e2e.tg.sent[sent_before:], "the related card")
-    assert related_card.text.startswith("🛒 <b>Купить наушники Sony</b>")
+    assert related_card.text.startswith("📌 <b>Купить наушники Sony</b>")
     assert related_card.reply_to == card.message_id
     # the earlier item's card names the new one as well (the link works both ways)
     assert "🔗 похоже на: «Купить чехол для наушников Sony» (7 окт)" in related_card.text
@@ -250,10 +250,10 @@ async def test_related_only_between_open_items_about_the_same_thing(e2e: Any) ->
     «Покушать». Now: no candidates from generic words or done items, the model's id is not trusted, no AM/PM question
     about "в 17"; an open item about the same thing is still linked."""
     eat_text = "напомни сегодня в 11 покушать"
-    eat_spec = {"kind": "task", "title": "Покушать", "when": {"text": "сегодня в 11", "day": "+0", "time": "11:00"}}
+    eat_spec = {"kind": "reminder", "title": "Покушать", "when": {"text": "сегодня в 11", "day": "+0", "time": "11:00"}}
     e2e.ai.script(eat_text, {"intent": "save", "items": [eat_spec]})
     await e2e.card_for(e2e.tg.push_message(eat_text))
-    e2e.ai.script("купить наушники", {"intent": "save", "items": [{"kind": "purchase", "title": "Купить наушники"}]})
+    e2e.ai.script("купить наушники", {"intent": "save", "items": [{"kind": "reminder", "title": "Купить наушники"}]})
     await e2e.card_for(e2e.tg.push_message("купить наушники"))
     await e2e.idle()
     eat, headphones = await e2e.item("Покушать"), await e2e.item("Купить наушники")
@@ -271,7 +271,7 @@ async def test_related_only_between_open_items_about_the_same_thing(e2e: Any) ->
     # the live message: what the model answered then (an AM/PM question about "в 17", a related id it was not shown)
     visa_text = "Напомни часов в 17 прогуглить про визу в черногорию"
     visa = {
-        "kind": "task",
+        "kind": "reminder",
         "title": "Прогуглить про визу в Черногорию",
         "when": {"text": "в 17", "time": "17:00", "role": "event"},
         "conf": "high",
@@ -295,7 +295,9 @@ async def test_related_only_between_open_items_about_the_same_thing(e2e: Any) ->
     assert (await e2e.raw(message_id)).status == "done"
 
     # «Покушать» again: the done one is no candidate, the model's id for it is dropped
-    e2e.ai.script("покушать", {"intent": "save", "items": [{"kind": "task", "title": "Покушать", "related": [eat.id]}]})
+    e2e.ai.script(
+        "покушать", {"intent": "save", "items": [{"kind": "reminder", "title": "Покушать", "related": [eat.id]}]}
+    )
     card = await e2e.card_for(e2e.tg.push_message("покушать"))
     await e2e.idle()
     assert e2e.ai.extraction_requests()[-1].line("RELATED CANDIDATES") is None
@@ -306,12 +308,12 @@ async def test_related_only_between_open_items_about_the_same_thing(e2e: Any) ->
         candidates = json.loads(req.line("RELATED CANDIDATES ").removeprefix("RELATED CANDIDATES "))
         return {
             "intent": "save",
-            "items": [{"kind": "purchase", "title": "Купить наушники Sony", "related": [c["id"] for c in candidates]}],
+            "items": [{"kind": "reminder", "title": "Купить наушники Sony", "related": [c["id"] for c in candidates]}],
         }
 
     e2e.ai.script("купить наушники Sony", sony)
     card = await e2e.card_for(e2e.tg.push_message("купить наушники Sony"))
-    shown = [{"id": headphones.id, "kind": "purchase", "title": "Купить наушники", "date": "2026-10-06"}]
+    shown = [{"id": headphones.id, "kind": "reminder", "title": "Купить наушники", "date": "2026-10-06"}]
     line = e2e.ai.extraction_requests()[-1].line("RELATED CANDIDATES ")
     assert line == "RELATED CANDIDATES " + json.dumps(shown, ensure_ascii=False, separators=(",", ":"))
     assert "🔗 похоже на: «Купить наушники» (6 окт)" in card.text.split("\n")

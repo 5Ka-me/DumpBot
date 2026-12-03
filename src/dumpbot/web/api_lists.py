@@ -23,9 +23,9 @@ from dumpbot.ai.client import AIBadResponse, AIConfigError, AIUnavailable
 from dumpbot.bot import views
 from dumpbot.bot.routers.settings import parse_money, parse_time, parse_tz, save_changes
 from dumpbot.db.models import Job
-from dumpbot.domain.kinds import KIND_EMOJI, KIND_LABELS, KINDS
+from dumpbot.domain.kinds import KIND_EMOJI, KIND_LABELS, KINDS, normalize_kind
 from dumpbot.domain.prefs import Prefs
-from dumpbot.services import digest, events, processor, query
+from dumpbot.services import digest, events, german, processor, query
 from dumpbot.web import serialize
 from dumpbot.web.auth import USER
 from dumpbot.web.http import (
@@ -132,7 +132,7 @@ async def feed(request: web.Request) -> web.Response:
     text = params.get("q", "").strip()
     if len(text) > SEARCH_MAX:
         raise bad_request(f"Поиск — не длиннее {SEARCH_MAX} символов", "q")
-    kinds = _csv(params.get("kinds", ""))
+    kinds = list(dict.fromkeys(normalize_kind(k) for k in _csv(params.get("kinds", ""))))  # an older Mini App
     if any(k not in KINDS for k in kinds):
         raise bad_request("Неизвестная категория", "kinds")
     tags = list(dict.fromkeys(t.lstrip("#").lower() for t in _csv(params.get("tags", "")) if t.lstrip("#")))
@@ -332,10 +332,13 @@ async def ask(request: web.Request) -> web.Response:
 
 
 def prefs_json(prefs: Prefs) -> dict[str, Any]:
-    """Every preference; times as "HH:MM"."""
+    """Every preference; times (also in a list: ``de_times``) as "HH:MM"."""
     out: dict[str, Any] = {}
     for name, value in prefs.model_dump().items():
-        out[name] = serialize.hhmm(value) if hasattr(value, "strftime") else value
+        if isinstance(value, list):
+            out[name] = [serialize.hhmm(v) if hasattr(v, "strftime") else v for v in value]
+        else:
+            out[name] = serialize.hhmm(value) if hasattr(value, "strftime") else value
     return out
 
 
@@ -366,6 +369,10 @@ async def patch_settings(request: web.Request) -> web.Response:
             loc = e.errors()[0].get("loc") or ("",)
             raise bad_request("Недопустимое значение", str(loc[0])) from None
         budget_raised = await save_changes(session, ctx.owner_id, prefs, new, now)
+        if new.de_enabled and (not prefs.de_enabled or new.de_times != prefs.de_times or new.tz != prefs.tz):
+            await german.mark_passed_slots(session, new, now)  # a German exercise time already gone is not sent now
+        if new.de_level != prefs.de_level:
+            await german.mark_level_changed(session, now)
         await session.commit()
     ctx.forget_prefs()
     ctx.scheduler_wakeup.set()
@@ -388,6 +395,10 @@ def _pref_value(prefs: Prefs, name: str, value: Any) -> Any:
             return parse_money(str(value))
         if hasattr(current, "strftime"):  # a time of day
             return parse_time(_text(value))
+        if name == "de_times":  # times of the German exercises
+            if not isinstance(value, list):
+                raise ValueError("not a list")
+            return sorted({parse_time(_text(v)) for v in value})
         if isinstance(current, bool):
             if not isinstance(value, bool):
                 raise ValueError("not a boolean")
@@ -421,7 +432,7 @@ def _pref_kind(name: str, current: Any) -> str:
         return "tz"
     if name == "budget_usd":
         return "money"
-    if hasattr(current, "strftime"):
+    if hasattr(current, "strftime") or name == "de_times":
         return "time"
     return "bool" if isinstance(current, bool) else "int"
 

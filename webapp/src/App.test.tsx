@@ -94,7 +94,7 @@ describe("with the mock API", () => {
     await screen.findByText("Позвонить в банк");
     fireEvent.click(screen.getByRole("button", { name: "Добавить" }));
     fireEvent.change(await screen.findByRole("textbox", { name: "Что закинуть" }), { target: { value: "длинная заметка про отпуск" } });
-    fireEvent.click(screen.getByRole("button", { name: "Задачи" }));
+    fireEvent.click(screen.getByRole("button", { name: "Напоминания" }));
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Что закинуть" })).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "Добавить" }));
     expect(await screen.findByRole("textbox", { name: "Что закинуть" })).toHaveValue("длинная заметка про отпуск");
@@ -127,7 +127,7 @@ describe("with the mock API", () => {
     const { api } = useMockApi();
     render(<App outside={false} />);
     await screen.findByText("Позвонить в банк");
-    fireEvent.click(screen.getByRole("button", { name: "Задачи" }));
+    fireEvent.click(screen.getByRole("button", { name: "Напоминания" }));
     // "стоматолог завтра в 10:30, напомни за час и за 15 минут": notified at 09:30 and 10:15, one day named once
     fireEvent.click(await screen.findByText("Стоматолог (10:30)"));
     expect(await screen.findByText("🔔 завтра 09:30 и 10:15")).toBeInTheDocument();

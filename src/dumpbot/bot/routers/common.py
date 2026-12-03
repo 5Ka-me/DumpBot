@@ -58,7 +58,7 @@ async def get_item(session: AsyncSession, item_id: int) -> Item:
 def recurring_view(rows: Sequence[Row], prefs: Prefs, now: datetime) -> View:
     """``/recurring``: numbered active series ("каждый пн") with a [⏹ N. title] stop button each."""
     if not rows:
-        return views.rows_list(RECURRING_TITLE, [], prefs, now, empty="Повторяющихся задач нет.")
+        return views.rows_list(RECURRING_TITLE, [], prefs, now, empty="Повторяющихся напоминаний нет.")
     rows = list(rows)[:RECURRING_MAX]
     lines = [f"{i}. {views.row_line(r, prefs, now)} — {views.esc(_rule_text(r.rrule))}" for i, r in enumerate(rows, 1)]
     header = f"<b>{views.esc(RECURRING_TITLE)}</b>"

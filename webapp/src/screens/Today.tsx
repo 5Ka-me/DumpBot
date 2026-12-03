@@ -124,7 +124,7 @@ function TodayView({ today }: { today: string }) {
         <Empty
           emoji="☕"
           title="На сегодня ничего"
-          text="Задачи и события со временем на сегодня появятся здесь."
+          text="Напоминания со временем на сегодня появятся здесь."
           action={
             <button type="button" className="button" onClick={() => nav.switchTab("add")}>
               Закинуть в свалку

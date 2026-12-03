@@ -364,7 +364,7 @@ async def test_edit_and_kind_menus_and_back(feed, updates, seed, tg, get_buttons
     assert "Что изменить?" in edit_menu.text
     assert ("🕒 Время", ItemCb(a="time", id=item_id).pack()) in get_buttons(edit_menu.reply_markup)
     assert all("Напомнить за" not in label for label, _ in get_buttons(edit_menu.reply_markup))
-    assert len([b for b in get_buttons(kind_menu.reply_markup) if b[1].startswith("k:")]) == 9
+    assert len([b for b in get_buttons(kind_menu.reply_markup) if b[1].startswith("k:")]) == 7
     assert card.text.startswith("📌 <b>Купить наушники</b>")
     assert tg.toasts == [None, None, None]
 
@@ -373,20 +373,31 @@ async def test_kind_change_to_actionable_adds_the_default_reminder(feed, updates
     created = await seed.item("Идея: сходить в музей", kind="idea", timed=False)
     assert created.occurrence is None
 
-    await feed(updates.callback(KindCb(id=created.item.id, k="task")))
+    await feed(updates.callback(KindCb(id=created.item.id, k="reminder")))
 
     item = await _item(seed, created.item.id)
-    assert item.kind == "task"
+    assert item.kind == "reminder"
     [occ] = await _occurrences(seed, item.id)
     assert occ.precision == "default"
     assert len(await _pending(seed, occ.id)) == 1
-    assert tg.toasts == ["🏷 Задача"]
+    assert tg.toasts == ["🏷 Напоминание"]
     assert tg.edits[0].text.startswith("📌")
     assert ctx.scheduler_wakeup.is_set()
 
 
-async def test_kind_change_of_a_task_without_time_to_idea_drops_its_19_reminder(feed, updates, seed, tg) -> None:
-    created = await seed.item("Открыть кофейню", timed=False)  # task without a time: today 19:00
+@pytest.mark.parametrize("legacy", ["task", "event", "purchase"])
+async def test_kind_button_sent_before_the_reminder_kind_sets_reminder(feed, updates, seed, tg, legacy) -> None:
+    """[📅 Событие] / [🛒 Покупка] / [📌 Задача] in an old kind menu (before migration 0009) make a reminder."""
+    created = await seed.item("Идея: сходить в музей", kind="idea", timed=False)
+
+    await feed(updates.callback(KindCb(id=created.item.id, k=legacy)))
+
+    assert (await _item(seed, created.item.id)).kind == "reminder"
+    assert tg.toasts == ["🏷 Напоминание"]
+
+
+async def test_kind_change_of_a_reminder_without_time_to_idea_drops_its_19_reminder(feed, updates, seed, tg) -> None:
+    created = await seed.item("Открыть кофейню", timed=False)  # a reminder without a time: today 19:00
     assert created.occurrence.precision == "default"
 
     await feed(updates.callback(KindCb(id=created.item.id, k="idea")))
@@ -402,7 +413,7 @@ async def test_unknown_kind_is_stale(feed, updates, seed, tg) -> None:
     created = await seed.item()
     await feed(updates.callback(KindCb(id=created.item.id, k="banana")))
     assert tg.toasts == ["Кнопка устарела"]
-    assert (await _item(seed, created.item.id)).kind == "task"
+    assert (await _item(seed, created.item.id)).kind == "reminder"
 
 
 async def test_old_lead_buttons_are_harmless(feed, updates, seed, tg) -> None:
@@ -421,8 +432,8 @@ async def test_old_lead_buttons_are_harmless(feed, updates, seed, tg) -> None:
 
 
 async def test_item_done_without_occurrence(feed, updates, seed, tg) -> None:
-    created = await seed.item("Купить молоко", kind="purchase", timed=False)
-    async with seed.sessionmaker() as s:  # a purchase without time gets a default occurrence: drop it
+    created = await seed.item("Купить молоко", kind="reminder", timed=False)
+    async with seed.sessionmaker() as s:  # a reminder without time gets a default occurrence: drop it
         occs = (await s.scalars(select(Occurrence).where(Occurrence.item_id == created.item.id))).all()
         for occ in occs:
             await s.delete(occ)

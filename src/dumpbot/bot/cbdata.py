@@ -66,6 +66,13 @@ NewCb     ``nn:<raw id>:<item id>``     [↩️ Нет, это новая зап
                                         (docs/analysis/usage-2026-11.md §3.6): undo that snooze of ``item`` and
                                         process raw message ``raw`` again as a new message
                                         (``processor.not_a_snooze``)
+DeCb      ``de:<a>:<id>:<v>``           German exercises (docs/features/german.md §2.7, ``DE_ACTIONS``): ``go`` (▶️
+                                        a new exercise), ``q`` (📚 the queue), ``opt`` (option ``v`` of exercise
+                                        ``id``), ``later`` (⏭ exercise ``id`` to the queue), ``more`` (➡️ the next
+                                        one after exercise ``id``: from the queue if it came from there), ``stop``
+                                        (✋ leave the German mode), ``auto`` (automatic exercises on / off), ``up`` /
+                                        ``down`` (level), ``vocab`` (🔄 more words by the AI), ``time`` (ask for the
+                                        times), ``menu`` (the /de menu)
 StaleCb   ``st:<a>:<item id>``          The answer to "«…» висит 15 дней. Что делаем?" (docs/features/iteration-4.md
                                         §4, ``STALE_ACTIONS``): ``done`` (✅ Сделано), ``smd`` (💤 Когда-нибудь),
                                         ``del`` (🗑 Удалить), ``keep`` (Оставить: nothing changes, the count of
@@ -133,6 +140,11 @@ STALE_SOMEDAY: Final = "smd"
 STALE_DELETE: Final = "del"
 STALE_KEEP: Final = "keep"
 STALE_ACTIONS: Final[frozenset[str]] = frozenset({STALE_DONE, STALE_SOMEDAY, STALE_DELETE, STALE_KEEP})
+# German exercises (docs/features/german.md §2.7): new exercise, the queue, an option, later (to the queue), next,
+# stop (leave the mode), automatic ones on/off, level up / down, more vocabulary, the times prompt, the menu.
+DE_ACTIONS: Final[frozenset[str]] = frozenset(
+    {"go", "q", "opt", "later", "more", "stop", "auto", "up", "down", "vocab", "time", "menu"}
+)
 
 
 class ItemCb(CallbackData, prefix="i"):
@@ -209,6 +221,12 @@ class StaleCb(CallbackData, prefix="st"):
     id: int  # item id
 
 
+class DeCb(CallbackData, prefix="de"):
+    a: str  # DE_ACTIONS
+    id: int = 0  # the exercise (opt / later / more)
+    v: int = 0  # the option index (opt)
+
+
 ALL_CALLBACKS: Final[tuple[type[CallbackData], ...]] = (
     ItemCb,
     OccCb,
@@ -224,4 +242,5 @@ ALL_CALLBACKS: Final[tuple[type[CallbackData], ...]] = (
     DayCb,
     StaleCb,
     NewCb,
+    DeCb,
 )

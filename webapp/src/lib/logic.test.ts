@@ -64,9 +64,9 @@ describe("rows", () => {
 describe("feed filters", () => {
   it("counts filters and builds the query", () => {
     expect(activeFilters(NO_FILTERS)).toBe(0);
-    const f = { kinds: ["task" as const], tags: ["дом"], status: "done" as const, from: "2026-10-01", to: "" };
+    const f = { kinds: ["reminder" as const], tags: ["дом"], status: "done" as const, from: "2026-10-01", to: "" };
     expect(activeFilters(f)).toBe(4);
-    expect(toQuery("  кофе ", f)).toEqual({ q: "кофе", kinds: ["task"], tags: ["дом"], status: "done", from: "2026-10-01", to: undefined });
+    expect(toQuery("  кофе ", f)).toEqual({ q: "кофе", kinds: ["reminder"], tags: ["дом"], status: "done", from: "2026-10-01", to: undefined });
     expect(toQuery("", NO_FILTERS)).toEqual({ q: undefined, kinds: undefined, tags: undefined, status: "any", from: undefined, to: undefined });
   });
 });
@@ -81,6 +81,12 @@ describe("settings", () => {
       errors: {},
     });
     expect(diffPrefs(prefs, toDraft(prefs))).toEqual({ patch: {}, errors: {} });
+  });
+
+  it("leaves the German preferences to the chat", () => {
+    const withDe = { ...prefs, de_enabled: true, de_level: 2, de_times: ["09:30"] } as typeof prefs;
+    const stale = { ...toDraft(withDe), de_enabled: false, de_level: 1, de_times: ["09:30"] } as ReturnType<typeof toDraft>;
+    expect(diffPrefs(withDe, stale)).toEqual({ patch: {}, errors: {} });
   });
 
   it("names the fields that do not parse", () => {
@@ -103,8 +109,8 @@ describe("card choices", () => {
   it("offers done for actionable kinds and dated items", () => {
     const base = { kind: "idea" as const, status: "open" as const, occurrence: null };
     expect(canBeDone(base as never)).toBe(false);
-    expect(canBeDone({ ...base, kind: "task" } as never)).toBe(true);
-    expect(canBeDone({ ...base, kind: "task", status: "deleted" } as never)).toBe(false);
+    expect(canBeDone({ ...base, kind: "reminder" } as never)).toBe(true);
+    expect(canBeDone({ ...base, kind: "reminder", status: "deleted" } as never)).toBe(false);
   });
 });
 

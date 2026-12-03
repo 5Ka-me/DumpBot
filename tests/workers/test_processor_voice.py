@@ -203,7 +203,7 @@ async def test_voice_reply_edit_checks_the_budget_after_the_free_stt(
 ) -> None:
     with_local_stt()
     await set_prefs(stt_mode="local")
-    [created] = await make_items({"kind": "task", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=t0)
     bot.files["v-edit"] = OGG
     raw = await add_raw(None, content_type="voice", file_id="v-edit", duration=3, reply_item_id=created.item.id)
     await spend(sessionmaker, "5.00", frozen.now)
@@ -235,7 +235,7 @@ async def test_forwarded_audio_file_is_transcribed_like_a_voice_note(
         duration=95,
         forward_origin=origin,
     )
-    fake_ai.push({"items": [{"kind": "task", "title": "Перезвонить Пете"}]})
+    fake_ai.push({"items": [{"kind": "reminder", "title": "Перезвонить Пете"}]})
 
     await processor.handle_message(ctx, {"raw_id": raw.id})
 

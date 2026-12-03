@@ -13,7 +13,7 @@ from dumpbot.ai.schemas import EditPatch
 from dumpbot.db.models import Reminder
 from dumpbot.services import digest, items, query
 
-DENTIST = {"kind": "event", "title": "Стоматолог (10:30)", "when": {"day": "FR", "time": "10:30"}}
+DENTIST = {"kind": "reminder", "title": "Стоматолог (10:30)", "when": {"day": "FR", "time": "10:30"}}
 
 
 def patch(**kwargs) -> EditPatch:
@@ -107,7 +107,7 @@ async def test_reminders_off_on_a_series_with_a_lead_makes_no_duplicate(
 ):
     # «каждый день в 10, напомни за 15 минут»: Wed 09:45. 🔕 on Tuesday evening: Wednesday's instance goes back to
     # 10:00, and the next one follows on from it — not a second Wednesday at 10:00.
-    spec = {"kind": "task", "title": "Планёрка", "rrule": "FREQ=DAILY", "when": {"time": "10:00"}, "lead": [15]}
+    spec = {"kind": "reminder", "title": "Планёрка", "rrule": "FREQ=DAILY", "when": {"time": "10:00"}, "lead": [15]}
     [c] = await make(spec, now=now)
     assert c.occurrence.due_at == local(2026, 10, 7, 9, 45)
     await items.remove_reminders(session, c.item.id, prefs=prefs, now=local(2026, 10, 6, 18, 0))
@@ -121,7 +121,7 @@ async def test_reminders_off_on_a_series_with_a_lead_makes_no_duplicate(
 
 
 async def test_reminders_off_on_a_one_off_with_a_lead_goes_back_to_the_stated_time(session, make, local, now, prefs):
-    [c] = await make({"kind": "event", "title": "Встреча (15:00)", "when": {"time": "15:00"}, "lead": [30]}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Встреча (15:00)", "when": {"time": "15:00"}, "lead": [30]}, now=now)
     assert c.occurrence.due_at == local(2026, 10, 6, 14, 30)
     result = await items.apply_patch(session, c.item.id, patch(action="no_reminder"), prefs, now)
     assert (result.occurrence.due_at, result.reminders, c.item.lead_minutes) == (local(2026, 10, 6, 15, 0), [], [])
@@ -133,7 +133,7 @@ async def test_a_new_lead_from_a_series_reply_moves_its_other_instances_too(
     # «каждый день в 10, напомни за час»: Tue 09:00 and Wed 09:00 exist. At Tue 09:05 a reply to Tuesday's card
     # «перенеси на 11, напомни за 15 минут»: Tuesday 10:45; the series' lead is 15 minutes now, so Wednesday's
     # instance is 09:45 — and the next one made is Thursday's, not a second Wednesday.
-    spec = {"kind": "task", "title": "Планёрка", "rrule": "FREQ=DAILY", "when": {"time": "10:00"}, "lead": [60]}
+    spec = {"kind": "reminder", "title": "Планёрка", "rrule": "FREQ=DAILY", "when": {"time": "10:00"}, "lead": [60]}
     [c] = await make(spec, now=local(2026, 10, 5, 12, 0))
     assert c.occurrence.due_at == local(2026, 10, 6, 9, 0)
     await items.ensure_recurring(session, prefs, local(2026, 10, 6, 9, 1))
@@ -161,7 +161,7 @@ async def test_a_series_sent_after_todays_lead_moment_keeps_todays_instance(
 ):
     # 14:05: «каждый день в 14:30, 3 раза, напомни за час» — today notifies at 14:30; then tomorrow and the day after.
     spec = {
-        "kind": "event",
+        "kind": "reminder",
         "title": "Созвон",
         "rrule": "FREQ=DAILY;COUNT=3",
         "when": {"text": "каждый день в 14:30, 3 раза", "time": "14:30"},
@@ -186,7 +186,7 @@ async def test_a_series_sent_after_todays_lead_moment_keeps_todays_instance(
 async def test_snooze_of_an_item_not_due_yet_keeps_its_time(session, make, reminders_of, local, now, prefs):
     # The Mini App's "Отложить 15 мин" on tomorrow's 13:00 at 10:00 today: one more reminder at 10:15, the item
     # stays tomorrow at 13:00 with its own reminder.
-    [c] = await make({"kind": "task", "title": "Позвонить", "when": {"day": "+1", "time": "13:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Позвонить", "when": {"day": "+1", "time": "13:00"}}, now=now)
     reminder = await items.snooze(session, c.occurrence.id, minutes=15, prefs=prefs, now=now)
     assert reminder.fire_at == local(2026, 10, 6, 10, 15)
     assert c.occurrence.due_at == local(2026, 10, 7, 13, 0)
@@ -198,7 +198,7 @@ async def test_snooze_of_an_item_not_due_yet_keeps_its_time(session, make, remin
     reminder = await items.snooze(session, c.occurrence.id, tomorrow=True, prefs=prefs, now=now)
     assert (reminder.fire_at, c.occurrence.due_at) == (local(2026, 10, 7, 13, 0), local(2026, 10, 7, 13, 0))
     # an item on Friday snoozed "1 час" on Wednesday keeps Friday
-    [f] = await make({"kind": "task", "title": "Отчёт", "when": {"day": "FR", "time": "18:00"}}, now=now)
+    [f] = await make({"kind": "reminder", "title": "Отчёт", "when": {"day": "FR", "time": "18:00"}}, now=now)
     await items.snooze(session, f.occurrence.id, minutes=60, prefs=prefs, now=local(2026, 10, 7, 12, 0))
     assert f.occurrence.due_at == local(2026, 10, 9, 18, 0)
 
@@ -208,25 +208,25 @@ async def test_snooze_of_an_item_not_due_yet_keeps_its_time(session, make, remin
 
 async def test_a_new_time_from_the_picker_drops_the_old_time_from_the_title(session, make, local, now, prefs):
     # "Встреча с Олегом (15:00)" moved to 16:00 in the Mini App: the card says 16:00, the title no longer 15:00.
-    [c] = await make({"kind": "event", "title": "Встреча с Олегом (15:00)", "when": {"time": "15:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Встреча с Олегом (15:00)", "when": {"time": "15:00"}}, now=now)
     when = {"text": "2026-10-06T16:00", "day": "2026-10-06", "time": "16:00"}
     await items.apply_patch(session, c.item.id, patch(when=when), prefs, now)
     assert (c.item.title, c.occurrence.due_at) == ("Встреча с Олегом", local(2026, 10, 6, 16, 0))
     # the same time on another day keeps it; other brackets are not touched
-    [d] = await make({"kind": "event", "title": "Встреча (15:00)", "when": {"time": "15:00"}, "lead": [30]}, now=now)
+    [d] = await make({"kind": "reminder", "title": "Встреча (15:00)", "when": {"time": "15:00"}, "lead": [30]}, now=now)
     await items.apply_patch(session, d.item.id, patch(when={"day": "+1", "time": "15:00"}), prefs, now)
     assert d.item.title == "Встреча (15:00)"
-    [e] = await make({"kind": "task", "title": "Купить батарейки (2 шт)", "when": {"time": "15:00"}}, now=now)
+    [e] = await make({"kind": "reminder", "title": "Купить батарейки (2 шт)", "when": {"time": "15:00"}}, now=now)
     await items.apply_patch(session, e.item.id, patch(when={"time": "17:00"}), prefs, now)
     assert e.item.title == "Купить батарейки (2 шт)"
 
 
 async def test_a_new_time_with_a_lead_names_it_in_the_title(session, make, local, now, prefs):
     # «перенеси на 16, напомни за полчаса» on "Созвон (15:00)" notified at 14:30: 15:30, and the title says 16:00.
-    [c] = await make({"kind": "event", "title": "Созвон (15:00)", "when": {"time": "15:00"}, "lead": [30]}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Созвон (15:00)", "when": {"time": "15:00"}, "lead": [30]}, now=now)
     await items.apply_patch(session, c.item.id, patch(when={"time": "16:00"}, lead=[30]), prefs, now)
     assert (c.item.title, c.occurrence.due_at) == ("Созвон (16:00)", local(2026, 10, 6, 15, 30))
     # a day lead from a reply names the day as well
-    [d] = await make({"kind": "event", "title": "Стоматолог", "when": {"day": "FR", "time": "10:30"}}, now=now)
+    [d] = await make({"kind": "reminder", "title": "Стоматолог", "when": {"day": "FR", "time": "10:30"}}, now=now)
     await items.apply_patch(session, d.item.id, patch(lead=[1440]), prefs, now)
     assert (d.item.title, d.occurrence.due_at) == ("Стоматолог (пт 9 окт 10:30)", local(2026, 10, 8, 10, 30))

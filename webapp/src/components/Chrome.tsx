@@ -9,7 +9,7 @@ const TABS: { tab: Tab; label: string; icon: IconName }[] = [
   { tab: "today", label: "Сегодня", icon: "today" },
   { tab: "feed", label: "Лента", icon: "feed" },
   { tab: "add", label: "Добавить", icon: "add" },
-  { tab: "tasks", label: "Задачи", icon: "tasks" },
+  { tab: "tasks", label: "Напоминания", icon: "tasks" },
   { tab: "more", label: "Ещё", icon: "more" },
 ];
 

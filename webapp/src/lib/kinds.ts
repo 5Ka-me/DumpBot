@@ -9,11 +9,9 @@ export interface KindInfo {
 
 /** The categories in the bot's menu order (GET /api/me sends the same list). */
 export const KINDS: readonly KindInfo[] = [
-  { kind: "task", label: "Задача", emoji: "📌" },
-  { kind: "event", label: "Событие", emoji: "📅" },
+  { kind: "reminder", label: "Напоминание", emoji: "📌" },
   { kind: "idea", label: "Идея", emoji: "💡" },
   { kind: "note", label: "Заметка", emoji: "📝" },
-  { kind: "purchase", label: "Покупка", emoji: "🛒" },
   { kind: "link", label: "Ссылка", emoji: "🔗" },
   { kind: "meme", label: "Мем", emoji: "😂" },
   { kind: "quote", label: "Цитата", emoji: "💬" },
@@ -26,8 +24,8 @@ export function kindInfo(kind: Kind | string): KindInfo {
   return BY_KIND.get(kind as Kind) ?? { kind: "other", label: "Другое", emoji: "📦" };
 }
 
-/** Kinds that can be done / not done (and get a default reminder). */
-export const ACTIONABLE: ReadonlySet<Kind> = new Set<Kind>(["task", "event", "purchase"]);
+/** Kinds that can be done / not done (and get a default reminder): the reminder; the dump kinds cannot. */
+export const ACTIONABLE: ReadonlySet<Kind> = new Set<Kind>(["reminder"]);
 
 /** The row's current occurrence (or the item itself) is done. */
 export function isDone(row: Pick<Row, "status" | "occ_status">): boolean {

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import pytest
 from aiogram.methods import SendMessage
 from aiogram.types import ForceReply
 from sqlalchemy import select
@@ -63,14 +64,15 @@ async def test_today_empty(feed, updates, tg) -> None:
     assert "ничего не запланировано" in tg.texts[0]
 
 
-async def test_tasks_lists_only_actionable_open_items(feed, updates, seed, tg) -> None:
-    await seed.item("Купить наушники", kind="purchase")
+@pytest.mark.parametrize("command", ["/tasks", "/reminders"])  # /reminders: an alias, not in the menu
+async def test_tasks_lists_only_actionable_open_items(feed, updates, seed, tg, command) -> None:
+    await seed.item("Купить наушники", kind="reminder")
     await seed.item("Идея про отпуск", kind="idea", timed=False)
 
-    await feed(updates.message("/tasks"))
+    await feed(updates.message(command))
 
     [text] = tg.texts
-    assert "Открытые задачи" in text
+    assert "Открытые напоминания" in text
     assert "Купить наушники" in text
     assert "Идея про отпуск" not in text
 
@@ -93,7 +95,7 @@ async def test_search_without_text_shows_a_hint(feed, updates, tg) -> None:
 
 async def test_search_from_the_menu_takes_the_reply_as_the_search(feed, updates, seed, tg) -> None:
     # /search picked from the "/" menu arrives without text; the next message is the search, not a note.
-    await seed.item("Купить наушники Sony", kind="purchase")
+    await seed.item("Купить наушники Sony", kind="reminder")
     await feed(updates.message("/search"))
 
     [prompt] = tg.sent
@@ -121,7 +123,7 @@ async def test_ask_from_the_menu_takes_the_reply_as_the_question(feed, updates, 
 
 
 async def test_search_finds_items_and_escapes_the_query(feed, updates, seed, tg) -> None:
-    await seed.item("Купить наушники Sony", kind="purchase")
+    await seed.item("Купить наушники Sony", kind="reminder")
     await seed.item("Позвонить маме")
 
     await feed(updates.message("/search наушники"))
@@ -168,7 +170,7 @@ async def test_recurring_lists_series_with_stop_buttons(feed, updates, seed, tg,
 async def test_recurring_empty(feed, updates, tg) -> None:
     await feed(updates.message("/recurring"))
     [msg] = tg.of(SendMessage)
-    assert "Повторяющихся задач нет" in msg.text
+    assert "Повторяющихся напоминаний нет" in msg.text
     assert msg.reply_markup is None
 
 

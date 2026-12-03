@@ -54,7 +54,7 @@ async def test_task_message_gets_card_and_reaction(
         {
             "items": [
                 {
-                    "kind": "event",
+                    "kind": "reminder",
                     "title": "Созвон с Олегом",
                     "when": {"text": "завтра в 15", "day": "+1", "time": "15:00"},
                 }
@@ -65,7 +65,7 @@ async def test_task_message_gets_card_and_reaction(
 
     [item] = await items_of_raw(raw.id)
     assert (item.kind, item.title, item.source_text, item.source_kind) == (
-        "event",
+        "reminder",
         "Созвон с Олегом",
         "завтра в 15 созвон с Олегом",
         "text",
@@ -98,12 +98,12 @@ async def test_messages_processed_in_quiet_hours_are_silent(ctx, add_raw, fake_a
     # Deferred at 20:00 (AI down), processed by a retry at 02:00: the card must not ring at night.
     raw = await add_raw("завтра в 15 созвон", tg_date=local(2026, 10, 6, 20, 0))
     frozen.set(local(2026, 10, 7, 2, 0))
-    fake_ai.push({"items": [{"kind": "event", "title": "Созвон", "when": {"day": "+1", "time": "15:00"}}]})
+    fake_ai.push({"items": [{"kind": "reminder", "title": "Созвон", "when": {"day": "+1", "time": "15:00"}}]})
     await processor.handle_message(ctx, {"raw_id": raw.id})
 
     frozen.set(local(2026, 10, 7, 9, 0))
     raw = await add_raw("завтра в 16 спорт")
-    fake_ai.push({"items": [{"kind": "event", "title": "Спорт", "when": {"day": "+1", "time": "16:00"}}]})
+    fake_ai.push({"items": [{"kind": "reminder", "title": "Спорт", "when": {"day": "+1", "time": "16:00"}}]})
     await processor.handle_message(ctx, {"raw_id": raw.id})
 
     night, day = bot.sent
@@ -123,9 +123,10 @@ async def test_note_gets_only_a_reaction(ctx, add_raw, fake_ai, bot, items_of_ra
 
 async def test_several_items_from_one_message(ctx, add_raw, fake_ai, bot, items_of_raw) -> None:
     raw = await add_raw("купить хлеб; идея: подкаст")
+    # the model may still answer with a legacy kind ("purchase"): it is saved as a reminder
     fake_ai.push({"items": [{"kind": "purchase", "title": "Купить хлеб"}, {"kind": "idea", "title": "Подкаст"}]})
     await processor.handle_message(ctx, {"raw_id": raw.id})
-    assert [i.kind for i in await items_of_raw(raw.id)] == ["purchase", "idea"]
+    assert [i.kind for i in await items_of_raw(raw.id)] == ["reminder", "idea"]
     assert len(bot.sent) == 1 and "Купить хлеб" in bot.texts[0]  # only the actionable one gets a card
 
 
@@ -169,7 +170,7 @@ async def test_forwarded_post_is_never_applied_as_an_edit(
     ctx, add_raw, fake_ai, bot, make_items, t0, get, items_of_raw
 ):
     # A friend's "Встреча с Олегом отменяется, удали из календаря", forwarded to keep it.
-    [meeting] = await make_items({"kind": "event", "title": "Встреча с Олегом", "when": {"time": "15:00"}}, now=t0)
+    [meeting] = await make_items({"kind": "reminder", "title": "Встреча с Олегом", "when": {"time": "15:00"}}, now=t0)
     origin = {"type": "user", "sender_name": "Петя"}
     raw = await add_raw("Встреча с Олегом отменяется, удали из календаря", forward_origin=origin)
     fake_ai.push({"intent": "edit", "edit": {"target": "встреча Олег", "action": "delete"}})
@@ -206,7 +207,7 @@ async def test_voice_transcript_is_persisted_before_extract_and_reused(
     assert stored.status == "deferred"
     assert stt.calls == [{"audio": b"OGG-BYTES", "mime_type": "audio/ogg", "language": "ru"}]
 
-    fake_ai.push({"items": [{"kind": "purchase", "title": "Купить хлеб"}]})
+    fake_ai.push({"items": [{"kind": "reminder", "title": "Купить хлеб"}]})
     await processor.handle_message(ctx, {"raw_id": raw.id})
     assert len(stt.calls) == 1  # not paid twice
     assert [(i.text, i.source) for i in fake_ai.inputs] == [("напомни купить хлеб", "voice")] * 2
@@ -227,7 +228,7 @@ async def test_long_audio_is_not_transcribed(ctx, add_raw, fake_ai, bot, stt, it
     assert bot.reactions == [(podcast.message_id, "👌")]
 
     lecture = await add_raw("лекция про asyncio, послушать", content_type="audio", file_id="a2", duration=2400)
-    fake_ai.push({"items": [{"kind": "task", "title": "Послушать лекцию про asyncio"}]})
+    fake_ai.push({"items": [{"kind": "reminder", "title": "Послушать лекцию про asyncio"}]})
     await processor.handle_message(ctx, {"raw_id": lecture.id})
     assert stt.calls == []
     [inp] = fake_ai.inputs
@@ -334,7 +335,7 @@ async def test_forwarded_video_without_caption_keeps_origin(ctx, add_raw, fake_a
 
 async def test_media_with_caption_goes_to_ai_as_other(ctx, add_raw, fake_ai, bot) -> None:
     raw = await add_raw("посмотреть вечером", content_type="video", file_id="v")
-    fake_ai.push({"items": [{"kind": "task", "title": "Посмотреть видео"}]})
+    fake_ai.push({"items": [{"kind": "reminder", "title": "Посмотреть видео"}]})
     await processor.handle_message(ctx, {"raw_id": raw.id})
     [inp] = fake_ai.inputs
     assert (inp.text, inp.source, inp.images) == ("посмотреть вечером", "other", [])
@@ -394,7 +395,7 @@ async def test_album_pictures_are_capped_in_size(ctx, add_raw, fake_ai, bot) -> 
 
 
 async def test_query_list(ctx, add_raw, fake_ai, bot, make_items, items_of_raw, t0, frozen) -> None:
-    await make_items({"kind": "task", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Спорт", "when": {"day": "+1", "time": "18:00"}}, now=t0)
     raw = await add_raw("?что у меня завтра", force_query=True)
     fake_ai.push({"intent": "query", "query": {"range": "tomorrow", "answer": "list"}})
     await processor.handle_message(ctx, {"raw_id": raw.id})
@@ -409,7 +410,7 @@ async def test_query_list(ctx, add_raw, fake_ai, bot, make_items, items_of_raw, 
 
 
 async def test_query_summary_is_escaped_plain_text(ctx, add_raw, fake_ai, bot, make_items, t0, bot_messages) -> None:
-    await make_items({"kind": "event", "title": "Созвон", "when": {"day": "+1", "time": "10:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Созвон", "when": {"day": "+1", "time": "10:00"}}, now=t0)
     raw = await add_raw("что у меня завтра?")
     fake_ai.push({"intent": "query", "query": {"range": "tomorrow", "answer": "summary"}})
     await processor.handle_message(ctx, {"raw_id": raw.id})
@@ -432,7 +433,7 @@ async def test_query_summary_falls_back_to_the_list(
     ctx, add_raw, fake_ai, bot, make_items, t0, get, sessionmaker, jobs_all, error
 ) -> None:
     # The rows are found already: a retry would pay for the extraction again just for the prose.
-    await make_items({"kind": "event", "title": "Созвон", "when": {"day": "+1", "time": "10:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Созвон", "when": {"day": "+1", "time": "10:00"}}, now=t0)
     raw = await add_raw("что у меня завтра?")
     async with sessionmaker() as session:
         await jobs.enqueue(session, "message", {"raw_id": raw.id})
@@ -459,7 +460,7 @@ async def test_edit_by_target_single_candidate(
     ctx, add_raw, fake_ai, bot, make_items, t0, occurrences_of, local, get, bot_messages
 ) -> None:
     [created] = await make_items(
-        {"kind": "event", "title": "Встреча с Олегом", "when": {"day": "+1", "time": "15:00"}}, now=t0
+        {"kind": "reminder", "title": "Встреча с Олегом", "when": {"day": "+1", "time": "15:00"}}, now=t0
     )
     raw = await add_raw("перенеси встречу с Олегом на 16")
     fake_ai.push(EDIT_TO_16)
@@ -481,8 +482,8 @@ async def test_edit_by_target_many_candidates_offers_a_pick(
     ctx, add_raw, fake_ai, bot, make_items, t0, get, bot_messages
 ) -> None:
     created = await make_items(
-        {"kind": "event", "title": "Встреча с Олегом", "when": {"day": "+1", "time": "15:00"}},
-        {"kind": "event", "title": "Встреча с Олегом по проекту", "when": {"day": "+2", "time": "11:00"}},
+        {"kind": "reminder", "title": "Встреча с Олегом", "when": {"day": "+1", "time": "15:00"}},
+        {"kind": "reminder", "title": "Встреча с Олегом по проекту", "when": {"day": "+2", "time": "11:00"}},
         now=t0,
     )
     raw = await add_raw("перенеси встречу с Олегом на 16")
@@ -507,7 +508,7 @@ async def test_edit_by_target_loose_single_match_asks_first(
     ctx, add_raw, fake_ai, bot, make_items, t0, get, bot_messages
 ) -> None:
     # "удалить приложение банка" read as an edit: only the word "банк" matches an unrelated task.
-    [credit] = await make_items({"kind": "task", "title": "Оплатить кредит в банке"}, now=t0)
+    [credit] = await make_items({"kind": "reminder", "title": "Оплатить кредит в банке"}, now=t0)
     raw = await add_raw("удалить приложение банка")
     fake_ai.push({"intent": "edit", "edit": {"target": "приложение банка", "action": "delete"}})
     await processor.handle_message(ctx, {"raw_id": raw.id})
@@ -531,7 +532,7 @@ async def test_edit_by_target_applies_any_action_to_a_single_exact_match(
     ctx, add_raw, fake_ai, bot, make_items, t0, get, action, text
 ) -> None:
     """Iteration 3, §3: one exact match among the open items -> applied at once, delete / done too, with an undo."""
-    spec = {"kind": "event", "title": "Встреча с Олегом", "when": {"time": "15:00"}}
+    spec = {"kind": "reminder", "title": "Встреча с Олегом", "when": {"time": "15:00"}}
     if action == "stop_recurrence":
         spec |= {"rrule": "FREQ=DAILY"}
     [created] = await make_items(spec, now=t0)
@@ -559,8 +560,8 @@ async def test_edit_by_target_picks_the_single_open_match_among_exact_ones(
 ) -> None:
     """ "Закрой задачу про документацию": an old one done last week matches too, the open one is meant."""
     old, current = await make_items(
-        {"kind": "task", "title": "Написать документацию"},
-        {"kind": "task", "title": "Обновить документацию", "when": {"time": "17:00"}},
+        {"kind": "reminder", "title": "Написать документацию"},
+        {"kind": "reminder", "title": "Обновить документацию", "when": {"time": "17:00"}},
         now=t0,
     )
     async with ctx.sessionmaker() as session:
@@ -581,7 +582,7 @@ async def test_edit_by_target_picks_the_single_open_match_among_exact_ones(
 
 
 async def test_edit_by_target_done_of_a_series_names_the_next_time(ctx, add_raw, fake_ai, bot, make_items, t0) -> None:
-    await make_items({"kind": "task", "title": "Зарядка", "rrule": "FREQ=DAILY", "when": {"time": "09:00"}}, now=t0)
+    await make_items({"kind": "reminder", "title": "Зарядка", "rrule": "FREQ=DAILY", "when": {"time": "09:00"}}, now=t0)
     raw = await add_raw("сделал зарядку")
     fake_ai.push({"intent": "edit", "edit": {"target": "Зарядка", "action": "done"}})
     await processor.handle_message(ctx, {"raw_id": raw.id})
@@ -593,7 +594,7 @@ async def test_edit_by_target_from_the_app_still_asks_before_destructive_actions
     ctx, add_raw, fake_ai, bot, make_items, t0, get, action
 ) -> None:
     """The Mini App has no [↩️ Отменить]: a destructive edit waits for the pick there, even for one exact match."""
-    [created] = await make_items({"kind": "event", "title": "Встреча с Олегом", "when": {"time": "15:00"}}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Встреча с Олегом", "when": {"time": "15:00"}}, now=t0)
     raw = await add_raw("удали встречу с Олегом", source="app", message_id=-1)
     fake_ai.push({"intent": "edit", "edit": {"target": "встреча Олег", "action": action}})
     await processor.handle_message(ctx, {"raw_id": raw.id})
@@ -618,7 +619,7 @@ async def test_edit_by_target_without_candidates_keeps_the_message(ctx, add_raw,
 
 
 async def test_reply_edit_applies_once(ctx, add_raw, fake_ai, bot, make_items, t0, get) -> None:
-    [created] = await make_items({"kind": "task", "title": "Купить наушники"}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Купить наушники"}, now=t0)
     item_id = created.item.id
     raw = await add_raw("назови это «Купить AirPods»", reply_item_id=item_id, message_id=700)
     fake_ai.push({"intent": "edit", "edit": {"title": "Купить AirPods"}})
@@ -650,7 +651,9 @@ async def test_reply_edit_delete_shows_deleted_card(ctx, add_raw, fake_ai, bot, 
 async def test_picked_candidate_runs_the_edit_for_an_already_done_raw(
     ctx, add_raw, fake_ai, bot, make_items, t0, occurrences_of, local
 ) -> None:
-    [created] = await make_items({"kind": "event", "title": "Встреча", "when": {"day": "+1", "time": "15:00"}}, now=t0)
+    [created] = await make_items(
+        {"kind": "reminder", "title": "Встреча", "when": {"day": "+1", "time": "15:00"}}, now=t0
+    )
     raw = await add_raw("перенеси встречу на 16", status="done")
     fake_ai.push({"intent": "edit", "edit": {"when": {"day": "+1", "time": "16:00"}}})
     await processor.handle_edit(ctx, {"raw_id": raw.id, "item_id": created.item.id})
@@ -664,8 +667,8 @@ async def test_pick_applies_the_edit_read_from_the_message_without_the_ai(
     """Iteration 3, §3: two matches -> "Какую запись изменить?"; the pick (button or "2") gets the edit already read,
     no second extract call, and the same short reply with [↩️ Отменить]; a redelivered job changes nothing."""
     first, second = await make_items(
-        {"kind": "event", "title": "Встреча с Олегом", "when": {"day": "+1", "time": "15:00"}},
-        {"kind": "event", "title": "Встреча с Олегом по проекту", "when": {"day": "+2", "time": "11:00"}},
+        {"kind": "reminder", "title": "Встреча с Олегом", "when": {"day": "+1", "time": "15:00"}},
+        {"kind": "reminder", "title": "Встреча с Олегом по проекту", "when": {"day": "+2", "time": "11:00"}},
         now=t0,
     )
     raw = await add_raw("перенеси встречу с Олегом на 16")
@@ -694,7 +697,7 @@ async def test_pick_of_a_destructive_edit_applies_it_without_the_ai(
     ctx, add_raw, fake_ai, bot, make_items, t0, get
 ) -> None:
     first, second = await make_items(
-        {"kind": "task", "title": "Купить молоко"}, {"kind": "task", "title": "Купить молоко козье"}, now=t0
+        {"kind": "reminder", "title": "Купить молоко"}, {"kind": "reminder", "title": "Купить молоко козье"}, now=t0
     )
     raw = await add_raw("удали молоко")
     fake_ai.push({"intent": "edit", "edit": {"target": "молоко", "action": "delete"}})
@@ -708,7 +711,7 @@ async def test_pick_of_a_destructive_edit_applies_it_without_the_ai(
 
 async def test_pick_of_an_item_deleted_meanwhile(ctx, add_raw, fake_ai, bot, make_items, t0, get) -> None:
     first, _second = await make_items(
-        {"kind": "task", "title": "Купить молоко"}, {"kind": "task", "title": "Купить молоко козье"}, now=t0
+        {"kind": "reminder", "title": "Купить молоко"}, {"kind": "reminder", "title": "Купить молоко козье"}, now=t0
     )
     raw = await add_raw("купил молоко")
     fake_ai.push({"intent": "edit", "edit": {"target": "молоко", "action": "done"}})
@@ -724,7 +727,9 @@ async def test_pick_of_an_item_deleted_meanwhile(ctx, add_raw, fake_ai, bot, mak
 async def test_pick_with_an_unreadable_stored_edit_asks_the_ai_again(
     ctx, add_raw, fake_ai, bot, make_items, t0, occurrences_of, local
 ) -> None:
-    [created] = await make_items({"kind": "event", "title": "Встреча", "when": {"day": "+1", "time": "15:00"}}, now=t0)
+    [created] = await make_items(
+        {"kind": "reminder", "title": "Встреча", "when": {"day": "+1", "time": "15:00"}}, now=t0
+    )
     raw = await add_raw(
         "перенеси встречу на 16",
         status="done",
@@ -752,7 +757,7 @@ async def test_edit_by_target_that_changes_nothing_offers_no_undo(ctx, add_raw, 
 
 
 async def test_edit_time_job(ctx, fake_ai, bot, make_items, t0, occurrences_of, local) -> None:
-    [created] = await make_items({"kind": "task", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=t0)
     fake_ai.push({"intent": "edit", "edit": {"when": {"text": "в пятницу 18", "day": "FR", "time": "18:00"}}})
     await processor.handle_edit_time(ctx, {"item_id": created.item.id, "text": "в пятницу 18", "message_id": 555})
     [inp] = fake_ai.inputs
@@ -768,7 +773,7 @@ async def test_edit_time_with_a_dotted_clock_time_asks_the_ai(
     ctx, fake_ai, bot, make_items, t0, occurrences_of, local, text, hour, minute
 ) -> None:
     # "9.05": 09:05 or 9 May? Not read by the code; the AI's 09:05 stands (review)
-    [created] = await make_items({"kind": "task", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=t0)
     fake_ai.push(
         {"intent": "edit", "edit": {"when": {"text": text, "day": "2026-10-07", "time": f"{hour:02d}:{minute:02d}"}}}
     )
@@ -779,7 +784,7 @@ async def test_edit_time_with_a_dotted_clock_time_asks_the_ai(
 
 
 async def test_edit_time_with_a_date_needs_no_ai(ctx, fake_ai, bot, make_items, t0, occurrences_of, local) -> None:
-    [created] = await make_items({"kind": "task", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=t0)
     await processor.handle_edit_time(ctx, {"item_id": created.item.id, "text": "17 декабря", "message_id": 559})
     assert fake_ai.inputs == []
     [occ] = [o for o in await occurrences_of(created.item.id) if o.status == "open"]
@@ -796,7 +801,7 @@ async def test_edit_time_with_a_date_needs_no_ai(ctx, fake_ai, bot, make_items, 
     ],
 )
 async def test_edit_time_without_a_time_changes_nothing(ctx, fake_ai, bot, make_items, t0, get, edit) -> None:
-    [created] = await make_items({"kind": "task", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=t0)
     fake_ai.push({"intent": "edit", "edit": edit})
     await processor.handle_edit_time(ctx, {"item_id": created.item.id, "text": "как обычно", "message_id": 557})
 
@@ -808,21 +813,21 @@ async def test_edit_time_without_a_time_changes_nothing(ctx, fake_ai, bot, make_
 
 
 async def test_edit_time_applies_only_the_time(ctx, fake_ai, bot, make_items, t0, get, occurrences_of, local) -> None:
-    [created] = await make_items({"kind": "task", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=t0)
     edit = {"title": "Пятница", "kind": "idea", "action": "done", "when": {"day": "FR", "time": "18:00"}, "lead": [30]}
     fake_ai.push({"intent": "edit", "edit": edit})
     await processor.handle_edit_time(ctx, {"item_id": created.item.id, "text": "в пятницу 18", "message_id": 558})
 
     item = await get(Item, created.item.id)
     # the model's title is dropped; the service names the stated 18:00, since the item's time is 17:30 now
-    assert (item.title, item.kind, item.status, item.lead_minutes) == ("Отчёт (18:00)", "task", "open", [30])
+    assert (item.title, item.kind, item.status, item.lead_minutes) == ("Отчёт (18:00)", "reminder", "open", [30])
     [occ] = [o for o in await occurrences_of(created.item.id) if o.status == "open"]
     assert occ.due_at == local(2026, 10, 9, 17, 30)  # "за 30 минут" before Friday 18:00
     assert bot.reactions == [(558, "👌")]
 
 
 async def test_edit_time_job_is_applied_once(ctx, fake_ai, bot, make_items, t0, get) -> None:
-    [created] = await make_items({"kind": "task", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=t0)
     fake_ai.push({"intent": "edit", "edit": {"when": {"text": "в пятницу 18", "day": "FR", "time": "18:00"}}})
     payload = {"item_id": created.item.id, "text": "в пятницу 18", "message_id": 556}
     await processor.handle_edit_time(ctx, payload)
@@ -839,7 +844,7 @@ async def test_ask_then_clarify_replaces_items(ctx, add_raw, fake_ai, bot, items
     raw = await add_raw("в 8 позвонить маме")
     fake_ai.push(
         {
-            "items": [{"kind": "task", "title": "Позвонить маме", "when": {"time": "08:00"}}],
+            "items": [{"kind": "reminder", "title": "Позвонить маме", "when": {"time": "08:00"}}],
             "ask": {"item": 0, "q": "В 8 утра или вечера?", "options": ["утра", "вечера"]},
         }
     )
@@ -851,7 +856,7 @@ async def test_ask_then_clarify_replaces_items(ctx, add_raw, fake_ai, bot, items
     [first] = await items_of_raw(raw.id)
     assert (await get(RawMessage, raw.id)).raw_json[processor.ASK_KEY]["options"] == ["утра", "вечера"]
 
-    fake_ai.push({"items": [{"kind": "task", "title": "Позвонить маме", "when": {"time": "20:00"}}]})
+    fake_ai.push({"items": [{"kind": "reminder", "title": "Позвонить маме", "when": {"time": "20:00"}}]})
     await processor.handle_clarify(ctx, {"raw_id": raw.id, "option": 1})
     assert fake_ai.inputs[-1].clarification == "вечера"
     [second] = await items_of_raw(raw.id)
@@ -865,7 +870,7 @@ async def test_clarify_is_applied_once(ctx, add_raw, fake_ai, bot, items_of_raw,
     raw = await add_raw(
         "в 8 позвонить маме", status="done", raw_json={processor.ASK_KEY: {"options": ["утра", "вечера"]}}
     )
-    fake_ai.push({"items": [{"kind": "task", "title": "Позвонить маме", "when": {"time": "20:00"}}]})
+    fake_ai.push({"items": [{"kind": "reminder", "title": "Позвонить маме", "when": {"time": "20:00"}}]})
     await processor.handle_clarify(ctx, {"raw_id": raw.id, "option": 1})
     [first] = await items_of_raw(raw.id)
     assert await get(OnceKey, f"clarify-done:{raw.id}") is not None
@@ -878,7 +883,7 @@ async def test_clarify_is_applied_once(ctx, add_raw, fake_ai, bot, items_of_raw,
 
 async def test_clarify_accepts_option_text(ctx, add_raw, fake_ai) -> None:
     raw = await add_raw("в 8 позвонить маме", status="done")
-    fake_ai.push({"items": [{"kind": "task", "title": "Позвонить маме"}]})
+    fake_ai.push({"items": [{"kind": "reminder", "title": "Позвонить маме"}]})
     await processor.handle_clarify(ctx, {"raw_id": raw.id, "option": "утра"})
     assert fake_ai.inputs[-1].clarification == "утра"
 
@@ -1136,7 +1141,7 @@ async def test_unusable_ai_result_for_a_picture_or_voice_keeps_it_by_type(
 
 async def test_unusable_ai_result_for_a_clarification_keeps_the_items(ctx, add_raw, fake_ai, bot, items_of_raw) -> None:
     raw = await add_raw("в 8 позвонить маме", raw_json={processor.ASK_KEY: {"options": ["утра", "вечера"]}})
-    fake_ai.push({"items": [{"kind": "task", "title": "Позвонить маме", "when": {"time": "20:00"}}]})
+    fake_ai.push({"items": [{"kind": "reminder", "title": "Позвонить маме", "when": {"time": "20:00"}}]})
     await processor.handle_message(ctx, {"raw_id": raw.id})
     [first] = await items_of_raw(raw.id)
 
@@ -1151,7 +1156,7 @@ async def test_unusable_ai_result_for_a_clarification_keeps_the_items(ctx, add_r
 async def test_unusable_ai_result_for_a_reply_edit_fails_at_once(
     ctx, add_raw, fake_ai, bot, make_items, t0, sessionmaker, jobs_all, get
 ) -> None:
-    [created] = await make_items({"kind": "task", "title": "Купить наушники"}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Купить наушники"}, now=t0)
     raw = await add_raw("сделай что-нибудь", reply_item_id=created.item.id, message_id=701)
     async with sessionmaker() as session:
         await jobs.enqueue(session, "edit", {"raw_id": raw.id, "item_id": created.item.id})
@@ -1170,7 +1175,7 @@ async def test_unusable_ai_result_for_a_reply_edit_fails_at_once(
 
 
 async def test_unusable_ai_result_for_edit_time_fails_at_once(ctx, fake_ai, bot, make_items, t0, get) -> None:
-    [created] = await make_items({"kind": "task", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=t0)
     fake_ai.push(AIBadResponse("no valid extraction"))
     await processor.handle_edit_time(ctx, {"item_id": created.item.id, "text": "когда-нибудь", "message_id": 557})
     assert bot.texts == [processor.FAILED_EDIT_TEXT] and reply_to(bot.sent[0]) == 557
@@ -1196,7 +1201,7 @@ async def test_on_dead_for_album_and_edit_time(ctx, add_raw, bot, get) -> None:
 # --- edits by description: what the item itself is about (review fixes) ---------------------------------------------
 
 MILK_AND_BREAD = {
-    "items": [{"kind": "purchase", "title": "Купить молоко"}, {"kind": "purchase", "title": "Купить хлеб"}]
+    "items": [{"kind": "reminder", "title": "Купить молоко"}, {"kind": "reminder", "title": "Купить хлеб"}]
 }
 
 
@@ -1242,7 +1247,7 @@ async def test_an_edit_never_lands_on_an_item_that_only_shares_the_message(
 
 async def test_a_word_inside_another_word_is_no_exact_match(ctx, add_raw, fake_ai, bot, make_items, t0, get) -> None:
     tea, note = await make_items(
-        {"kind": "purchase", "title": "Купить чай"}, {"kind": "note", "title": "Случайно разбил кружку"}, now=t0
+        {"kind": "reminder", "title": "Купить чай"}, {"kind": "note", "title": "Случайно разбил кружку"}, now=t0
     )
     async with ctx.sessionmaker() as session:
         await items.apply_patch(session, tea.item.id, EditPatch(action="done"), Prefs(), t0)
@@ -1258,7 +1263,7 @@ async def test_done_does_not_close_an_open_note_instead_of_a_done_task(
     ctx, add_raw, fake_ai, bot, make_items, t0, get
 ) -> None:
     tea, idea = await make_items(
-        {"kind": "purchase", "title": "Купить чай"}, {"kind": "idea", "title": "Попробовать чай улун"}, now=t0
+        {"kind": "reminder", "title": "Купить чай"}, {"kind": "idea", "title": "Попробовать чай улун"}, now=t0
     )
     async with ctx.sessionmaker() as session:
         await items.apply_patch(session, tea.item.id, EditPatch(action="done"), Prefs(), t0)
@@ -1271,13 +1276,13 @@ async def test_done_does_not_close_an_open_note_instead_of_a_done_task(
 
 
 async def test_new_items_said_with_an_edit_are_saved_too(ctx, add_raw, fake_ai, bot, make_items, t0, items_of_raw, get):
-    [milk] = await make_items({"kind": "purchase", "title": "Купить молоко"}, now=t0)
+    [milk] = await make_items({"kind": "reminder", "title": "Купить молоко"}, now=t0)
     raw = await add_raw("купил молоко, хлеба не было — купить завтра")
     fake_ai.push(
         {
             "intent": "edit",
             "edit": {"target": "молоко", "action": "done"},
-            "items": [{"kind": "purchase", "title": "Купить хлеб", "when": {"text": "завтра", "day": "+1"}}],
+            "items": [{"kind": "reminder", "title": "Купить хлеб", "when": {"text": "завтра", "day": "+1"}}],
         }
     )
     await processor.handle_message(ctx, {"raw_id": raw.id})
@@ -1285,6 +1290,6 @@ async def test_new_items_said_with_an_edit_are_saved_too(ctx, add_raw, fake_ai, 
     assert bot.texts[0] == "✅ Закрыл «Купить молоко»"
     assert (await get(Item, milk.item.id)).status == "done"
     [bread] = await items_of_raw(raw.id)
-    assert (bread.kind, bread.title, bread.status) == ("purchase", "Купить хлеб", "open")
+    assert (bread.kind, bread.title, bread.status) == ("reminder", "Купить хлеб", "open")
     assert any("Купить хлеб" in text for text in bot.texts[1:])  # its card
     assert bot.reactions[-1] == (raw.message_id, "👌")

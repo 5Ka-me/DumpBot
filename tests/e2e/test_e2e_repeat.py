@@ -51,7 +51,7 @@ PILLS_ITEM = {
     "intent": "save",
     "items": [
         {
-            "kind": "task",
+            "kind": "reminder",
             "title": "Выпить таблетки",
             "when": {"text": "каждый день в 9:00 и 18:00", "time": "09:00"},
             "rrule": "FREQ=DAILY;BYHOUR=9,18;BYMINUTE=0",
@@ -101,7 +101,7 @@ async def test_closing_a_series_by_reply_needs_no_ai(e2e: Any) -> None:
     """The bug of 17.10: «закрывай вообще» did not stop the series, and the reminder made in advance still came."""
     text = "каждый день в 11 полить цветы"
     item_json = {
-        "kind": "task",
+        "kind": "reminder",
         "title": "Полить цветы",
         "when": {"text": "в 11", "time": "11:00"},
         "rrule": "FREQ=DAILY",
@@ -125,7 +125,11 @@ async def test_closing_a_series_by_reply_needs_no_ai(e2e: Any) -> None:
 WEEK_ITEM = {
     "intent": "save",
     "items": [
-        {"kind": "task", "title": "Посмотреть Raspberry Pi", "when": {"text": "на этой неделе", "period": "this_week"}}
+        {
+            "kind": "reminder",
+            "title": "Посмотреть Raspberry Pi",
+            "when": {"text": "на этой неделе", "period": "this_week"},
+        }
     ],
 }
 

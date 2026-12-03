@@ -32,8 +32,8 @@ QWEN = "Qwen/Qwen3-32B-TEE"
 QWEN_VL = "Qwen/Qwen3.6-27B-TEE"
 NOW = datetime(2026, 10, 9, 12, 5, tzinfo=UTC)
 WARSAW = Prefs(tz="Europe/Warsaw")
-GOOD = {"intent": "save", "items": [{"kind": "purchase", "title": "Купить наушники"}]}
-OTHER = {"intent": "save", "items": [{"kind": "task", "title": "Позвонить маме"}]}
+GOOD = {"intent": "save", "items": [{"kind": "reminder", "title": "Купить наушники"}]}
+OTHER = {"intent": "save", "items": [{"kind": "reminder", "title": "Позвонить маме"}]}
 STEPS = {"steps": [{"title": "Собрать документы"}, {"title": "Записаться"}]}
 UNAVAILABLE = "No instances available (yet) for chute_id=abc"
 NOT_FOUND = '{"detail":"model not found"}'
@@ -459,7 +459,7 @@ async def test_fallback_standing_in_for_a_paused_primary_gets_the_repair_retry(f
     fake.chat_json(OTHER, model=QWEN)
     out = await extract(client, settings, make_input())
 
-    assert out.model == QWEN and out.extraction.items[0].kind == "task"
+    assert out.model == QWEN and out.extraction.items[0].kind == "reminder"
     assert fake.chat_models == [QWEN, QWEN]
     assert "invalid" in fake.chat_requests[1]["messages"][-1]["content"]
 

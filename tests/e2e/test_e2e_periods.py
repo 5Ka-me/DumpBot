@@ -19,7 +19,7 @@ LIVE = {
     "intent": "save",
     "items": [
         {
-            "kind": "task",
+            "kind": "reminder",
             "title": "Посмотреть Raspberry Pi",
             "tags": ["raspberry_pi"],
             "when": {"text": "На этой неделе", "period": "this_week"},
@@ -68,7 +68,7 @@ async def test_this_week_card_digest_section_and_friday_reminder(e2e: Any) -> No
     assert card.text.split("\n") == [
         "📌 <b>Посмотреть Raspberry Pi</b>",
         "🗓 на этой неделе (до вс 11 окт) · 🔔 пт 19:00",
-        "🏷 Задача · #raspberry_pi",
+        "🏷 Напоминание · #raspberry_pi",
     ]
     assert [text for text, _ in card.buttons] == ["✏️ Изменить", "🔕 Без напоминания", "🗑 Удалить", "🪄 Разбить на шаги"]
     item = await e2e.item("Посмотреть Raspberry Pi")
@@ -158,7 +158,7 @@ async def test_deadline_reminds_the_evening_before_and_in_the_morning(e2e: Any) 
             "intent": "save",
             "items": [
                 {
-                    "kind": "task",
+                    "kind": "reminder",
                     "title": "Сдать отчёт",
                     "when": {"text": "до пятницы", "day": "FR", "role": "deadline"},
                 }
@@ -192,7 +192,11 @@ async def test_someday_lives_in_its_own_list_until_it_gets_a_week(e2e: Any) -> N
         {
             "intent": "save",
             "items": [
-                {"kind": "task", "title": "Выучить испанский", "when": {"text": "когда-нибудь", "period": "someday"}}
+                {
+                    "kind": "reminder",
+                    "title": "Выучить испанский",
+                    "when": {"text": "когда-нибудь", "period": "someday"},
+                }
             ],
         },
     )

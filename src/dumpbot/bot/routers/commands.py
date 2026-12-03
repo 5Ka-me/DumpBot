@@ -1,4 +1,4 @@
-"""Slash commands: /start /help /today /tasks /someday /recent /search /ask /recurring /settings /usage /cancel.
+"""Slash commands: /start /help /today /tasks /someday /recent /search /ask /recurring /settings /usage /de /cancel.
 
 This router runs first, so commands (``/cancel`` in particular) work in the middle of an input dialog. Any other
 ``/word`` gets a short hint instead of being saved as a note.
@@ -27,7 +27,7 @@ from dumpbot import clock
 from dumpbot.bot import lists, sender, views
 from dumpbot.bot.cbdata import LIST_TASKS, LIST_TODAY
 from dumpbot.bot.journal import CommandJournal
-from dumpbot.bot.routers import common
+from dumpbot.bot.routers import common, german
 from dumpbot.services import health, ingest, query
 
 if TYPE_CHECKING:
@@ -42,14 +42,15 @@ log = logging.getLogger(__name__)
 # (command, description) for set_my_commands, in menu order.
 BOT_COMMANDS: Final[tuple[tuple[str, str], ...]] = (
     ("today", "План на сегодня"),
-    ("tasks", "Открытые задачи"),
+    ("tasks", "Открытые напоминания"),
     ("someday", "Когда-нибудь (без срока)"),
     ("recent", "Последние записи"),
     ("search", "Поиск: /search текст"),
     ("ask", "Вопрос по сохранённому"),
-    ("recurring", "Повторяющиеся задачи"),
+    ("recurring", "Повторяющиеся напоминания"),
     ("settings", "Настройки"),
     ("usage", "Расходы на ИИ"),
+    ("de", "Немецкий: задания"),
     ("cancel", "Отменить ввод"),
     ("help", "Справка"),
     ("start", "Начало"),
@@ -90,7 +91,7 @@ def make_router() -> Router:
     router.message.register(cmd_help, Command("help"))
     router.message.register(cmd_cancel, Command("cancel"))
     router.message.register(cmd_today, Command("today"))
-    router.message.register(cmd_tasks, Command("tasks"))
+    router.message.register(cmd_tasks, Command("tasks", "reminders"))  # /reminders: the same list, not in the menu
     router.message.register(cmd_someday, Command("someday"))
     router.message.register(cmd_recent, Command("recent"))
     router.message.register(cmd_search, Command("search"))
@@ -98,6 +99,7 @@ def make_router() -> Router:
     router.message.register(cmd_recurring, Command("recurring"))
     router.message.register(cmd_settings, Command("settings"))
     router.message.register(cmd_usage, Command("usage"))
+    router.message.register(german.cmd_de, Command("de"))
     router.message.register(cmd_unknown, is_command)
     return router
 

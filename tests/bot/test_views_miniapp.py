@@ -17,7 +17,7 @@ PREFS = Prefs()
 def _item(**kw):
     values = {
         "id": 1,
-        "kind": "task",
+        "kind": "reminder",
         "title": "Созвон <b>",
         "status": "open",
         "someday": False,
@@ -45,7 +45,7 @@ def test_time_text_is_the_card_line_without_html() -> None:
 def test_row_and_step_when() -> None:
     row = Row(
         item_id=1,
-        kind="task",
+        kind="reminder",
         title="Raspberry Pi",
         tags=[],
         status="open",

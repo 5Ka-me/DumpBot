@@ -34,7 +34,7 @@ def D(y: int, m: int, d: int) -> date:
     return date(y, m, d)
 
 
-def item(when: dict | None, kind: str = "task", **extra) -> ExtractedItem:
+def item(when: dict | None, kind: str = "reminder", **extra) -> ExtractedItem:
     return ExtractedItem.model_validate({"kind": kind, "title": "x", "when": when, **extra})
 
 
@@ -269,7 +269,7 @@ def test_soon_after_midnight_counts_from_the_owners_today():
     assert res.due_at == L(2026, 10, 8, 19, 0)
 
 
-@pytest.mark.parametrize("kind", ["task", "event", "purchase", "idea"])
+@pytest.mark.parametrize("kind", ["reminder", "idea"])
 def test_someday_has_no_date_and_no_default_reminder(kind: str):
     res = resolve({"text": "когда-нибудь", "period": "someday"}, TUE, kind=kind)
     assert (res.due_at, res.precision, res.reminders) == (None, "someday", ())

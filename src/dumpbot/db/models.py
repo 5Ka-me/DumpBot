@@ -14,6 +14,8 @@ Overview:
 - app_state     — small values that must survive a restart (the scheduler's last tick)
 - events        — journal of commands, button presses, Mini App calls, reminders sent, digest lines
 - user_settings — Prefs JSONB per owner
+- de_words / de_exercises / de_answers — German exercises: the vocabulary with progress, exercises sent, answers
+  (docs/features/german.md)
 - external_refs — links to items in external systems (Google Calendar, Notion...) for future sync
 """
 
@@ -330,6 +332,75 @@ class Event(Base):
     item_id: Mapped[int | None] = mapped_column(BigInteger)
     occurrence_id: Mapped[int | None] = mapped_column(BigInteger)
     data: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))  # None -> SQL NULL
+
+
+class DeWord(Base):
+    """A German word of the exercises (docs/features/german.md §2.1) with the owner's progress on it (Leitner box:
+    0 = never asked, 1..5; ``due_at`` = when it is asked again)."""
+
+    __tablename__ = "de_words"
+    __table_args__ = (
+        UniqueConstraint("de", "pos", name="uq_de_words_de_pos"),
+        Index("ix_de_words_box_due", "box", "due_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    de: Mapped[str] = mapped_column(Text)  # without the article: "Hund", "sprechen", "Guten Morgen"
+    article: Mapped[str | None] = mapped_column(String(3))  # der | die | das (nouns)
+    plural: Mapped[str | None] = mapped_column(Text)  # "Hunde" (nouns that have one)
+    ru: Mapped[str] = mapped_column(Text)  # translations separated by ";"
+    pos: Mapped[str] = mapped_column(String(8))  # noun | verb | adj | adv | phrase | other
+    level: Mapped[int] = mapped_column(Integer, server_default="1", default=1)  # 1..3, how basic the word is
+    forms: Mapped[list[str] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )  # present tense: ich, du, er, wir, ihr, sie
+    source: Mapped[str] = mapped_column(String(8), server_default="bank", default="bank")  # bank | ai
+    box: Mapped[int] = mapped_column(Integer, server_default="0", default=0)
+    due_at: Mapped[datetime | None] = mapped_column(TZ)
+    right_count: Mapped[int] = mapped_column(Integer, server_default="0", default=0)
+    wrong_count: Mapped[int] = mapped_column(Integer, server_default="0", default=0)
+    last_at: Mapped[datetime | None] = mapped_column(TZ)
+    created_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
+
+
+class DeExercise(Base):
+    """A German exercise sent to the owner (docs/features/german.md §2): ``pending`` (waits for an answer), ``queued``
+    (wrong or not answered: asked again from ``retry_at``) or ``done`` (answered right)."""
+
+    __tablename__ = "de_exercises"
+    __table_args__ = (
+        Index("ix_de_exercises_status_retry", "status", "retry_at"),
+        Index("ix_de_exercises_message", "message_id"),
+        Index("ix_de_exercises_answered", "answered_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    type: Mapped[str] = mapped_column(String(16))  # domain.german.make.TYPES
+    level: Mapped[int] = mapped_column(Integer)  # the level of its type
+    word_id: Mapped[int | None] = mapped_column(ForeignKey("de_words.id", ondelete="SET NULL"))
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=sa_text("'{}'::jsonb"), default=dict)
+    status: Mapped[str] = mapped_column(String(8), server_default="pending", default="pending")
+    origin: Mapped[str] = mapped_column(String(8), server_default="demand", default="demand")  # auto | demand | queue
+    result: Mapped[str | None] = mapped_column(String(8))  # right | almost | wrong (the last answer)
+    attempts: Mapped[int] = mapped_column(Integer, server_default="0", default=0)
+    message_id: Mapped[int | None] = mapped_column(BigInteger)  # the Telegram message asking it (the last time)
+    sent_at: Mapped[datetime | None] = mapped_column(TZ)
+    answered_at: Mapped[datetime | None] = mapped_column(TZ)
+    retry_at: Mapped[datetime | None] = mapped_column(TZ)
+    created_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
+
+
+class DeAnswer(Base):
+    """Every answer given (for the level check and the statistics): an exercise can be answered several times."""
+
+    __tablename__ = "de_answers"
+    __table_args__ = (Index("ix_de_answers_created", "created_at"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    exercise_id: Mapped[int | None] = mapped_column(ForeignKey("de_exercises.id", ondelete="SET NULL"))
+    level: Mapped[int] = mapped_column(Integer)
+    result: Mapped[str] = mapped_column(String(8))  # right | almost | wrong
+    created_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
 
 
 class ExternalRef(Base):

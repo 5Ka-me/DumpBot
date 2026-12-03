@@ -12,7 +12,7 @@ def test_extraction_schema_builds():
             "intent": "save",
             "items": [
                 {
-                    "kind": "purchase",
+                    "kind": "reminder",
                     "title": "Купить наушники",
                     "tags": ["#Электроника", "электроника"],
                     "when": {"text": "в обед", "time": "lunch"},

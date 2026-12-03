@@ -39,7 +39,7 @@ async def test_the_stt_call_is_stored_with_its_transcript(ctx, add_raw, bot, stt
         return await real_extract(client, settings, inp)
 
     monkeypatch.setattr(processor, "extract", looking_extract)
-    fake_ai.push({"items": [{"kind": "purchase", "title": "Купить хлеб"}]})
+    fake_ai.push({"items": [{"kind": "reminder", "title": "Купить хлеб"}]})
 
     with usage.deferred() as job:
         await processor.handle_message(ctx, {"raw_id": raw.id})
@@ -51,7 +51,7 @@ async def test_the_stt_call_is_stored_with_its_transcript(ctx, add_raw, bot, stt
 
 async def test_the_split_call_is_stored_with_its_steps(ctx, fake_ai, bot, make_items, t0, db, monkeypatch) -> None:
     """/usage pressed when the checklist shows counts the split already (it was written after the redraw)."""
-    [created] = await make_items({"kind": "task", "title": "Ремонт"}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Ремонт"}, now=t0)
     real_split = fake_ai.split_steps
 
     async def paid_split(client: Any, settings: Any, inp: Any) -> Any:
@@ -81,7 +81,7 @@ async def test_a_reply_to_an_item_gone_says_nothing_about_the_budget(
     """The month's budget is spent and the item replied to is gone: «🤷 Не нашёл эту запись», and neither the budget
     notice nor ✍ ("will be processed later") for a reply that needs no AI."""
     await set_prefs(budget_usd=0)  # AI switched off: always "exhausted"
-    [created] = await make_items({"kind": "task", "title": "Отчёт"}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Отчёт"}, now=t0)
     raw = await add_raw("перенеси на пятницу", reply_item_id=created.item.id, message_id=700)
     async with ctx.sessionmaker() as session:
         await session.execute(delete(Item).where(Item.id == created.item.id))
@@ -100,7 +100,7 @@ async def test_the_cards_of_one_message_go_out_back_to_back(ctx, add_raw, fake_a
     raw = await add_raw("Купить рис, соль, масло в 18")
     when = {"text": "в 18", "time": "18:00"}
     fake_ai.push(
-        {"items": [{"kind": "purchase", "title": f"Купить {f}", "when": when} for f in ("рис", "соль", "масло")]}
+        {"items": [{"kind": "reminder", "title": f"Купить {f}", "when": when} for f in ("рис", "соль", "масло")]}
     )
     recorded_when_sent: list[int] = []
     real_send = bot.send_message

@@ -16,7 +16,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.fields import FieldInfo
 
-from dumpbot.domain.kinds import Kind
+from dumpbot.domain.kinds import Kind, normalize_kind
 
 HHMM = r"([01]\d|2[0-3]):[0-5]\d"
 SLOT_RE = r"morning|lunch|afternoon|evening|after_work|night"
@@ -109,6 +109,15 @@ class StepSpec(_S):
     when: When | None = Field(None, description="only if the message gives this step a time")
 
 
+def _norm_kind(v: Any) -> Any:
+    """A kind of before migration 0009 ("task", "event", "purchase") is a reminder."""
+    return normalize_kind(v) if isinstance(v, str) else v
+
+
+def _norm_kinds(v: Any) -> Any:
+    return list(dict.fromkeys(_norm_kind(k) for k in v)) if isinstance(v, list) else v
+
+
 class ExtractedItem(_S):
     kind: Kind
     title: str = Field(min_length=1, max_length=120)
@@ -124,6 +133,7 @@ class ExtractedItem(_S):
     steps: list[StepSpec] = Field(default_factory=list, max_length=MAX_STEPS, description="checklist, only if asked")
 
     _tags = field_validator("tags", mode="before")(_norm_tags)
+    _kind = field_validator("kind", mode="before")(_norm_kind)
 
     @field_validator("related", mode="before")
     @classmethod
@@ -170,6 +180,7 @@ class QuerySpec(_S):
     limit: int = Field(20, ge=1, le=50)
 
     _tags = field_validator("tags", mode="before")(_norm_tags)
+    _kinds = field_validator("kinds", mode="before")(_norm_kinds)
 
 
 class EditPatch(_S):
@@ -187,6 +198,7 @@ class EditPatch(_S):
 
     _tags_add = field_validator("tags_add", mode="before")(_norm_tags)
     _tags_remove = field_validator("tags_remove", mode="before")(_norm_tags)
+    _kind = field_validator("kind", mode="before")(_norm_kind)
 
     @field_validator("lead")
     @classmethod

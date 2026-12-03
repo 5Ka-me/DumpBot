@@ -24,7 +24,7 @@ async def _seed(session) -> tuple[int, int, int]:
     raw = RawMessage(chat_id=1, message_id=1, content_type="text", tg_date=NOW)
     session.add(raw)
     await session.flush()
-    item = Item(raw_message_id=raw.id, kind="task", title="t")
+    item = Item(raw_message_id=raw.id, kind="reminder", title="t")
     session.add(item)
     await session.flush()
     occ = Occurrence(item_id=item.id, due_at=NOW, precision="exact")

@@ -77,8 +77,8 @@ from dumpbot.context import AppContext
 from dumpbot.db.models import Item, Occurrence, OnceKey, Reminder
 from dumpbot.domain import quiet, timeresolve
 from dumpbot.domain.prefs import Prefs
-from dumpbot.services import app_state, digest, events, health, items, stale
-from dumpbot.workers.jobs import describe_error, forget_once, safe_traceback, stop_if_cancelled, try_once
+from dumpbot.services import app_state, digest, events, german, health, items, stale
+from dumpbot.workers.jobs import describe_error, enqueue, forget_once, safe_traceback, stop_if_cancelled, try_once
 
 __all__ = [
     "CLAIM_LIMIT",
@@ -180,6 +180,8 @@ class Scheduler:
         # down for at its time, still owed (it goes out late).
         self._weekly_done: date | None = None
         self._weekly_owed: date | None = None
+        # German exercises: today's time markers known to be settled (no database look before the next time).
+        self._de_done: set[str] = set()
 
     @property
     def stall_limit_s(self) -> float:
@@ -219,6 +221,7 @@ class Scheduler:
             await self._step("digests", self._digests(now, prefs, since))
             await self._step("weekly", self._weekly(now, prefs, since))
             await self._step("stale", self._ask_stale(now, prefs))
+            await self._step("german", self._german(now, prefs))
             await self._step("downtime", self._report_downtime(now, prefs))
             await self._progress()
         finally:
@@ -502,6 +505,29 @@ class Scheduler:
                     if not quiet.in_quiet_hours(now, prefs):  # late into quiet hours (the bot was down): dropped
                         await self._send_digest(kind, day.isoformat(), nominal, now, prefs)
                     break
+
+    async def _german(self, now: datetime, prefs: Prefs) -> None:
+        """The automatic German exercise (docs/features/german.md §2.5): at the latest of today's times already gone
+        (out of quiet hours) whose marker is new, job ``de_send``; the earlier ones are only marked — after a downtime
+        one exercise comes, not a pile."""
+        if not prefs.de_enabled or not prefs.de_times or quiet.in_quiet_hours(now, prefs):
+            return
+        keys = german.passed_slots(prefs, now, skip_quiet=True)
+        if not keys or all(k in self._de_done for k in keys):
+            return
+        async with self._ctx.sessionmaker() as session:
+            latest = await try_once(session, keys[-1])
+            for key in keys[:-1]:
+                await try_once(session, key)
+            if latest:
+                await enqueue(session, "de_send", {"origin": "auto"}, dedupe_key=f"de-auto:{keys[-1]}")
+            await session.commit()
+        self._de_done.update(keys)
+        if len(self._de_done) > 50:
+            self._de_done = set(keys)
+        if latest:
+            log.info("german exercise for %s queued", keys[-1])
+            self._ctx.jobs_wakeup.set()
 
     def _digest_lost(self, target: datetime, now: datetime, prefs: Prefs, since: datetime | None) -> bool:
         """A digest the bot was down for (no tick between ``since`` and its ``target``) can no longer go out: its window

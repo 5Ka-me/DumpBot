@@ -217,7 +217,7 @@ def period_rows(make_row):
         ),
         make_row(
             item_id=2,
-            kind="purchase",
+            kind="reminder",
             title="Шины <зимние>",
             period_kind="month",
             period_start=date(2026, 10, 1),
@@ -246,7 +246,7 @@ def test_morning_digest_has_a_section_per_running_span(make_row, now, check_view
         "1. 📌 Посмотреть расбери пай",
         "",
         "🗓 <b>В этом месяце</b> (до сб 31 окт)",
-        "2. 🛒 Шины &lt;зимние&gt;",
+        "2. 📌 Шины &lt;зимние&gt;",
         "",
         "🗓 <b>Этой осенью</b> (до пн 30 ноя)",
         "3. 📌 Убрать дачу",
@@ -267,10 +267,10 @@ def test_rows_show_spans_and_someday_as_words(make_row, at, now, check_view):
         make_row(item_id=4, title="Испанский", period_kind="someday", someday=True),
         make_row(item_id=5, title="Обычное", due_at=at(2026, 10, 7, 10, 0), occurrence_id=50, occ_status="open"),
     ]
-    text, _ = check_view(views.rows_list("📋 Открытые задачи", rows, PREFS, now))
+    text, _ = check_view(views.rows_list("📋 Открытые напоминания", rows, PREFS, now))
     assert text.split("\n")[1:] == [
         "• на этой неделе · 📌 Посмотреть расбери пай",
-        "• в этом месяце · 🛒 Шины &lt;зимние&gt;",
+        "• в этом месяце · 📌 Шины &lt;зимние&gt;",
         "• когда-нибудь · 📌 Испанский",
         "• завтра 10:00 · 📌 Обычное",
     ]

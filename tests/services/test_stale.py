@@ -39,8 +39,8 @@ async def _digests(
 
 async def test_three_digests_in_a_row_make_an_item_stale(session, make, now, journal) -> None:
     [card], [other] = (
-        await make({"kind": "task", "title": "Сделать карту"}, now=now),
-        await make({"kind": "task", "title": "Купить хлеб"}, now=now),
+        await make({"kind": "reminder", "title": "Сделать карту"}, now=now),
+        await make({"kind": "reminder", "title": "Купить хлеб"}, now=now),
     )
     await _digests(journal, card.item.id, now + timedelta(hours=1), 3)
     await _digests(journal, other.item.id, now + timedelta(hours=1), 2)
@@ -52,7 +52,7 @@ async def test_three_digests_in_a_row_make_an_item_stale(session, make, now, jou
 
 
 async def test_lines_of_one_digest_count_once(session, make, now, journal) -> None:
-    [created] = await make({"kind": "task", "title": "Сделать карту"}, now=now)
+    [created] = await make({"kind": "reminder", "title": "Сделать карту"}, now=now)
     at = now + timedelta(hours=1)
     for sec in ("o", "v", "p"):  # one digest that listed it three times
         await journal(events.DIGEST_ITEM, created.item.id, at, digest="morning", sec=sec)
@@ -61,7 +61,7 @@ async def test_lines_of_one_digest_count_once(session, make, now, journal) -> No
 
 
 async def test_an_action_starts_the_count_afresh(session, make, now, journal) -> None:
-    [created] = await make({"kind": "task", "title": "Сделать карту"}, now=now)
+    [created] = await make({"kind": "reminder", "title": "Сделать карту"}, now=now)
     item_id = created.item.id
     await _digests(journal, item_id, now + timedelta(hours=1), 2)
     await journal(events.BUTTON, item_id, now + timedelta(days=1), action="i:edit")
@@ -73,7 +73,7 @@ async def test_an_action_starts_the_count_afresh(session, make, now, journal) ->
 
 
 async def test_a_mini_app_read_is_no_action_a_change_is(session, make, now, journal) -> None:
-    [created] = await make({"kind": "task", "title": "Сделать карту"}, now=now)
+    [created] = await make({"kind": "reminder", "title": "Сделать карту"}, now=now)
     item_id = created.item.id
     await _digests(journal, item_id, now + timedelta(hours=1), 2)
     await journal(events.MINIAPP, item_id, now + timedelta(days=1), route="GET /api/items/{id}", status=200)
@@ -86,8 +86,8 @@ async def test_a_mini_app_read_is_no_action_a_change_is(session, make, now, jour
 
 async def test_two_moves_make_an_item_stale(session, make, now, journal) -> None:
     [card], [snoozed] = (
-        await make({"kind": "task", "title": "Сделать карту", "when": {"day": "+1"}}, now=now),
-        await make({"kind": "task", "title": "Позвонить", "when": {"day": "+1"}}, now=now),
+        await make({"kind": "reminder", "title": "Сделать карту", "when": {"day": "+1"}}, now=now),
+        await make({"kind": "reminder", "title": "Позвонить", "when": {"day": "+1"}}, now=now),
     )
     await journal(events.BUTTON, card.item.id, now + timedelta(hours=1), action="o:tmr", move=True)
     await journal(events.EDIT, card.item.id, now + timedelta(hours=2), move=True)  # "перенеси на пятницу"
@@ -115,8 +115,8 @@ async def _snoozes(journal, created, at: datetime, count: int, action: str = "o:
 async def test_every_three_short_snoozes_of_a_day_are_one_move(session, make, now, journal) -> None:
     """The snooze loop (2026-11): 6 presses of [⏰ 1 час] / [⏰ 30 мин] on one day are two moves; 5 are one."""
     [looped], [fewer] = (
-        await make({"kind": "task", "title": "Прочитать про чеки", "when": {"day": "+1"}}, now=now),
-        await make({"kind": "task", "title": "Позвонить", "when": {"day": "+1"}}, now=now),
+        await make({"kind": "reminder", "title": "Прочитать про чеки", "when": {"day": "+1"}}, now=now),
+        await make({"kind": "reminder", "title": "Позвонить", "when": {"day": "+1"}}, now=now),
     )
     await _snoozes(journal, looped, now, 3, "o:s60")
     await _snoozes(journal, looped, now + timedelta(hours=2), 3, "o:s30")
@@ -129,8 +129,8 @@ async def test_every_three_short_snoozes_of_a_day_are_one_move(session, make, no
 
 async def test_snoozes_count_per_day_and_add_to_moves(session, make, now, journal) -> None:
     [spread], [mixed] = (
-        await make({"kind": "task", "title": "Прочитать про чеки", "when": {"day": "+1"}}, now=now),
-        await make({"kind": "task", "title": "Позвонить", "when": {"day": "+1"}}, now=now),
+        await make({"kind": "reminder", "title": "Прочитать про чеки", "when": {"day": "+1"}}, now=now),
+        await make({"kind": "reminder", "title": "Позвонить", "when": {"day": "+1"}}, now=now),
     )
     for day in range(3):  # two a day for three days: never three in a day
         await _snoozes(journal, spread, now + timedelta(days=day), 2)
@@ -144,7 +144,7 @@ async def test_snoozes_count_per_day_and_add_to_moves(session, make, now, journa
 
 
 async def test_snoozes_before_the_last_question_do_not_count(session, make, now, journal) -> None:
-    [created] = await make({"kind": "task", "title": "Прочитать про чеки", "when": {"day": "+1"}}, now=now)
+    [created] = await make({"kind": "reminder", "title": "Прочитать про чеки", "when": {"day": "+1"}}, now=now)
     await _snoozes(journal, created, now, 6)
     await journal(events.STALE_ASK, created.item.id, now + timedelta(hours=4), digests=0, moves=2)
     await journal(events.BUTTON, created.item.id, now + timedelta(hours=5), action="st:keep")
@@ -157,8 +157,8 @@ async def test_snoozes_before_the_last_question_do_not_count(session, make, now,
 
 async def test_snooze_count_of_an_occurrence(session, make, now, journal) -> None:
     [created], [other] = (
-        await make({"kind": "task", "title": "Прочитать про чеки", "when": {"day": "+1"}}, now=now),
-        await make({"kind": "task", "title": "Позвонить", "when": {"day": "+1"}}, now=now),
+        await make({"kind": "reminder", "title": "Прочитать про чеки", "when": {"day": "+1"}}, now=now),
+        await make({"kind": "reminder", "title": "Позвонить", "when": {"day": "+1"}}, now=now),
     )
     for action in ("o:s15", "o:s30", "o:s60", "o:s180", "o:eve", "o:tmr", "o:mrn"):
         await _snoozes(journal, created, now, 1, action)
@@ -174,7 +174,7 @@ async def test_snooze_count_of_an_occurrence(session, make, now, journal) -> Non
 async def test_snooze_count_starts_afresh_after_another_reschedule(session, make, now, journal) -> None:
     """3 snoozes, then a day of the picker: the reminder on that day is no loop. Opening the picker is no reschedule,
     nor is a day that had passed (noop); a text edit, a Mini App change and [↩️ Не сделано] are."""
-    [created] = await make({"kind": "task", "title": "Прочитать про чеки", "when": {"day": "+1"}}, now=now)
+    [created] = await make({"kind": "reminder", "title": "Прочитать про чеки", "when": {"day": "+1"}}, now=now)
     item_id, occ_id = created.item.id, created.occurrence.id
 
     async def count() -> int:
@@ -203,7 +203,7 @@ async def test_snooze_count_starts_afresh_after_another_reschedule(session, make
 
 async def test_presses_that_changed_nothing_are_no_snoozes(session, make, now, journal) -> None:
     """An old 🌙 pressed after the evening, a reminder no longer open: ``"noop": true``, counted nowhere."""
-    [created] = await make({"kind": "task", "title": "Прочитать про чеки", "when": {"day": "+1"}}, now=now)
+    [created] = await make({"kind": "reminder", "title": "Прочитать про чеки", "when": {"day": "+1"}}, now=now)
     await _snoozes(journal, created, now, 2, "o:eve", noop=True)
     await _snoozes(journal, created, now + timedelta(hours=1), 1)
     assert await stale.snooze_count(session, created.item.id, created.occurrence.id) == 1
@@ -212,7 +212,7 @@ async def test_presses_that_changed_nothing_are_no_snoozes(session, make, now, j
 
 
 async def test_a_question_is_asked_once_and_keep_starts_afresh(session, make, now, journal) -> None:
-    [created] = await make({"kind": "task", "title": "Сделать карту"}, now=now)
+    [created] = await make({"kind": "reminder", "title": "Сделать карту"}, now=now)
     item_id = created.item.id
     await _digests(journal, item_id, now + timedelta(hours=1), 3)
     await journal(events.BUTTON, item_id, now + timedelta(days=2), action="o:tmr", move=True)
@@ -231,12 +231,14 @@ async def test_a_question_is_asked_once_and_keep_starts_afresh(session, make, no
 
 async def test_done_someday_and_series_are_never_stale(session, make, now, journal, prefs) -> None:
     done, someday, series, card = (
-        (await make({"kind": "task", "title": "Сделано"}, now=now))[0],
-        (await make({"kind": "task", "title": "Когда-нибудь", "when": {"period": "someday"}}, now=now))[0],
-        (await make({"kind": "task", "title": "Зарядка", "when": {"time": "09:00"}, "rrule": "FREQ=DAILY"}, now=now))[
-            0
-        ],
-        (await make({"kind": "task", "title": "Сделать карту"}, now=now))[0],
+        (await make({"kind": "reminder", "title": "Сделано"}, now=now))[0],
+        (await make({"kind": "reminder", "title": "Когда-нибудь", "when": {"period": "someday"}}, now=now))[0],
+        (
+            await make(
+                {"kind": "reminder", "title": "Зарядка", "when": {"time": "09:00"}, "rrule": "FREQ=DAILY"}, now=now
+            )
+        )[0],
+        (await make({"kind": "reminder", "title": "Сделать карту"}, now=now))[0],
     )
     await items.mark_done(session, done.occurrence.id, now, prefs)
     await session.commit()
@@ -246,8 +248,8 @@ async def test_done_someday_and_series_are_never_stale(session, make, now, journ
 
 
 async def test_the_item_saved_first_goes_first(session, make, now, journal) -> None:
-    [newer] = await make({"kind": "task", "title": "Новое"}, now=now)
-    [older] = await make({"kind": "task", "title": "Старое"}, now=now - timedelta(days=10))
+    [newer] = await make({"kind": "reminder", "title": "Новое"}, now=now)
+    [older] = await make({"kind": "reminder", "title": "Старое"}, now=now - timedelta(days=10))
     for created in (newer, older):
         await _digests(journal, created.item.id, now + timedelta(hours=1), 3)
     assert [s.item_id for s in await stale.candidates(session)] == [older.item.id, newer.item.id]
@@ -255,7 +257,7 @@ async def test_the_item_saved_first_goes_first(session, make, now, journal) -> N
 
 
 async def test_digests_before_the_item_was_saved_do_not_count(session, make, now, journal) -> None:
-    [created] = await make({"kind": "task", "title": "Сделать карту"}, now=now)
+    [created] = await make({"kind": "reminder", "title": "Сделать карту"}, now=now)
     await _digests(journal, created.item.id, now - timedelta(days=3), 3)  # (ids reused after a reset, say)
     assert await stale.candidates(session) == []
 
@@ -263,7 +265,7 @@ async def test_digests_before_the_item_was_saved_do_not_count(session, make, now
 async def test_the_digests_of_one_day_count_once(session, make, now, journal, prefs, local) -> None:
     """A task due Tue 15:00 whose reminder got no reaction is in the morning, the evening ("Не сделано") and the
     next morning digest ("Просрочено"): two days, not "висит" 18 h after its time."""
-    [created] = await make({"kind": "task", "title": "Позвонить в банк", "when": {"time": "15:00"}}, now=now)
+    [created] = await make({"kind": "reminder", "title": "Позвонить в банк", "when": {"time": "15:00"}}, now=now)
     item_id = created.item.id
     await journal(events.DIGEST_ITEM, item_id, local(2026, 10, 6, 21), digest="evening", sec="n")
     await journal(events.DIGEST_ITEM, item_id, local(2026, 10, 7, 9), digest="morning", sec="v")
@@ -279,7 +281,7 @@ async def test_a_span_not_begun_is_not_stale(session, make, journal, prefs, loca
     """«Записаться к врачу» «в следующем месяце», saved Oct 1: three weekly reviews list it in October — it is not due
     until November, nothing hangs."""
     [created] = await make(
-        {"kind": "task", "title": "Записаться к врачу", "when": {"period": "next_month"}}, now=local(2026, 10, 1, 9)
+        {"kind": "reminder", "title": "Записаться к врачу", "when": {"period": "next_month"}}, now=local(2026, 10, 1, 9)
     )
     for day in (4, 11, 18):
         await journal(events.DIGEST_ITEM, created.item.id, local(2026, 10, day, 19), digest="weekly", sec="p")
@@ -289,7 +291,7 @@ async def test_a_span_not_begun_is_not_stale(session, make, journal, prefs, loca
 async def test_the_reviews_span_lines_of_a_running_span_do_not_count(session, make, journal, prefs, local) -> None:
     """«в этом месяце»: the weekly review lists the span on purpose while it runs; only the other digests count."""
     [created] = await make(
-        {"kind": "task", "title": "Сделать карту", "when": {"period": "this_month"}}, now=local(2026, 10, 1, 9)
+        {"kind": "reminder", "title": "Сделать карту", "when": {"period": "this_month"}}, now=local(2026, 10, 1, 9)
     )
     item_id = created.item.id
     for day in (4, 11, 18):
@@ -305,7 +307,7 @@ async def test_the_reviews_span_lines_of_a_running_span_do_not_count(session, ma
 
 async def test_a_ticked_step_is_an_action_on_its_parent(session, make, now, journal, prefs) -> None:
     """«Переезд» listed by three digests, a step ticked in its card after each: it is being worked on."""
-    [parent] = await make({"kind": "task", "title": "Переезд", "when": {"day": "+1"}}, now=now)
+    [parent] = await make({"kind": "reminder", "title": "Переезд", "when": {"day": "+1"}}, now=now)
     [step] = await items.add_steps(session, parent.item.id, [StepSpec(title="Упаковать вещи")], prefs, now)
     await session.commit()
     for n in range(3):
@@ -316,8 +318,8 @@ async def test_a_ticked_step_is_an_action_on_its_parent(session, make, now, jour
 
 
 async def test_asked_on_a_local_day(session, make, now, journal, prefs, local) -> None:
-    [a] = await make({"kind": "task", "title": "A"}, now=now)
-    [b] = await make({"kind": "task", "title": "B"}, now=now)
+    [a] = await make({"kind": "reminder", "title": "A"}, now=now)
+    [b] = await make({"kind": "reminder", "title": "B"}, now=now)
     await journal(events.STALE_ASK, a.item.id, local(2026, 10, 6, 0, 30))
     await journal(events.STALE_ASK, b.item.id, local(2026, 10, 7, 0, 30))
     assert await stale.asked_on(session, date(2026, 10, 6), prefs) == {a.item.id}
@@ -329,7 +331,7 @@ async def test_asked_on_a_local_day(session, make, now, journal, prefs, local) -
 
 async def test_unanswered_reminders(session, make, now, journal, prefs, local) -> None:
     ignored, answered, done, before = [
-        (await make({"kind": "task", "title": t, "when": {"time": "12:00"}}, now=now))[0]
+        (await make({"kind": "reminder", "title": t, "when": {"time": "12:00"}}, now=now))[0]
         for t in ("Позвонить", "Отчёт", "Сделано", "Давнее")
     ]
     start, end = local(2026, 10, 5), local(2026, 10, 12)
@@ -346,7 +348,7 @@ async def test_unanswered_reminders(session, make, now, journal, prefs, local) -
 
 
 async def test_unanswered_lists_an_item_once(session, make, now, journal, local) -> None:
-    [created] = await make({"kind": "task", "title": "Позвонить", "when": {"time": "12:00"}}, now=now)
+    [created] = await make({"kind": "reminder", "title": "Позвонить", "when": {"time": "12:00"}}, now=now)
     occ_id = created.occurrence.id
     for hour in (12, 15):  # reminded twice (snoozed from the Mini App's list, say), never answered
         await journal(events.REMINDER_SENT, created.item.id, local(2026, 10, 6, hour), occurrence_id=occ_id)
@@ -356,7 +358,7 @@ async def test_unanswered_lists_an_item_once(session, make, now, journal, local)
 
 async def test_a_series_instance_left_missed_counts_as_unanswered(session, make, now, journal, local) -> None:
     [created] = await make(
-        {"kind": "task", "title": "Таблетки", "when": {"time": "09:00"}, "rrule": "FREQ=DAILY"},
+        {"kind": "reminder", "title": "Таблетки", "when": {"time": "09:00"}, "rrule": "FREQ=DAILY"},
         now=now - timedelta(days=1),
     )
     occ = await session.get(Occurrence, created.occurrence.id)
@@ -380,9 +382,12 @@ async def test_review_period_rows_this_and_next_week_or_month(session, make, loc
         "2026-12": "Декабрь",  # the month after next: not yet
     }
     made = {
-        p: (await make({"kind": "task", "title": t, "when": {"period": p}}, now=sunday))[0] for p, t in specs.items()
+        p: (await make({"kind": "reminder", "title": t, "when": {"period": p}}, now=sunday))[0]
+        for p, t in specs.items()
     }
-    [later_week] = await make({"kind": "task", "title": "Через неделю", "when": {"period": "next_week"}}, now=sunday)
+    [later_week] = await make(
+        {"kind": "reminder", "title": "Через неделю", "when": {"period": "next_week"}}, now=sunday
+    )
     item = await session.get(Item, later_week.item.id)
     item.period_start, item.period_end = date(2026, 10, 19), date(2026, 10, 25)  # the week after next
     await session.commit()
@@ -415,12 +420,12 @@ async def test_someday_for_review_rotates_and_counts(session, make, now, journal
 
 
 async def test_undated_tasks(session, make, now, prefs) -> None:
-    [plain] = await make({"kind": "task", "title": "Починить кран"}, now=now)  # the bot's 19:00: no date of its own
-    [dated] = await make({"kind": "task", "title": "Созвон", "when": {"day": "+1", "time": "15:00"}}, now=now)
+    [plain] = await make({"kind": "reminder", "title": "Починить кран"}, now=now)  # the bot's 19:00: no date of its own
+    [dated] = await make({"kind": "reminder", "title": "Созвон", "when": {"day": "+1", "time": "15:00"}}, now=now)
     [idea] = await make({"kind": "idea", "title": "Идея"}, now=now)
-    [someday] = await make({"kind": "task", "title": "Потом", "when": {"period": "someday"}}, now=now)
-    [week] = await make({"kind": "task", "title": "На неделе", "when": {"period": "this_week"}}, now=now)
-    [cleared] = await make({"kind": "purchase", "title": "Лампочка", "when": {"day": "+1"}}, now=now)
+    [someday] = await make({"kind": "reminder", "title": "Потом", "when": {"period": "someday"}}, now=now)
+    [week] = await make({"kind": "reminder", "title": "На неделе", "when": {"period": "this_week"}}, now=now)
+    [cleared] = await make({"kind": "reminder", "title": "Лампочка", "when": {"day": "+1"}}, now=now)
     occ = await session.get(Occurrence, cleared.occurrence.id)
     occ.status = "cancelled"  # its date taken away
     await session.commit()

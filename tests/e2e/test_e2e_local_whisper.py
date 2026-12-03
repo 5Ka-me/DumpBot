@@ -19,14 +19,14 @@ from dumpbot.db.models import AiUsage
 OGG = b"OggS\x00\x02" + bytes(range(64)) * 4
 HEADPHONES = {
     "intent": "save",
-    "items": [{"kind": "purchase", "title": "Купить наушники", "when": {"text": "в обед", "time": "lunch"}}],
+    "items": [{"kind": "reminder", "title": "Купить наушники", "when": {"text": "в обед", "time": "lunch"}}],
 }
 VOICE = {"file_id": "voice-1", "file_unique_id": "uv1", "duration": 3, "mime_type": "audio/ogg", "file_size": 260}
 THIS_WEEK = {
     "intent": "save",
     "items": [
         {
-            "kind": "task",
+            "kind": "reminder",
             "title": "Посмотреть Raspberry Pi",
             "when": {"text": "На этой неделе", "period": "this_week"},
         }
@@ -60,7 +60,7 @@ async def test_voice_note_falls_back_to_the_local_whisper_when_chutes_stt_is_dow
     assert base64.b64decode(local["audio_b64"]) == OGG and local["language"] == "ru"
     [req] = e2e.ai.extraction_requests()
     assert (req.msg, req.line("SRC ")) == ("Купить наушники в обед", "SRC voice")
-    assert card.text.startswith("🛒 <b>Купить наушники</b>")
+    assert card.text.startswith("📌 <b>Купить наушники</b>")
     assert "🔔 сегодня 13:00" in card.text.splitlines()
     assert (await e2e.raw(message_id)).transcript == "Купить наушники в обед"
 

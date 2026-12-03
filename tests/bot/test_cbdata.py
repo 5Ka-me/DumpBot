@@ -48,7 +48,7 @@ def _roundtrip(cb: CallbackData) -> str:
 def test_prefixes_are_unique_and_short():
     prefixes = [cls.__prefix__ for cls in ALL_CALLBACKS]
     # "l" (LeadCb) is retired: never reuse it
-    assert prefixes == ["i", "o", "k", "a", "p", "d", "s", "c", "ld", "u", "vr", "dy", "st", "nn"]
+    assert prefixes == ["i", "o", "k", "a", "p", "d", "s", "c", "ld", "u", "vr", "dy", "st", "nn", "de"]
     assert len(set(prefixes)) == len(prefixes)
 
 

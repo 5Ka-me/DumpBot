@@ -72,6 +72,7 @@ from dumpbot.ai.schemas import (
 )
 from dumpbot.config import Settings
 from dumpbot.domain.kinds import SourceKind
+from dumpbot.domain.modes import DUMP_KINDS, REMINDER_KINDS
 from dumpbot.domain.prefs import Prefs
 
 __all__ = [
@@ -112,6 +113,8 @@ class ExtractInput:
     clarification: str | None = None  # the chosen option of a previous Ask
     # Earlier items with similar words, {id, kind, title, date} (the "RELATED CANDIDATES" line, §C1).
     related: list[dict[str, Any]] = field(default_factory=list)
+    # The bot mode (docs/features/german.md §1): "reminder" / "dump" limit the kinds of new items; None = any kind.
+    mode: str | None = None
 
 
 @dataclass
@@ -197,6 +200,32 @@ async def split_steps(client: ChutesClient, settings: Settings, inp: SplitInput)
     return SplitOutput(steps=steps, model=model, prompt_version=PROMPT_VERSION, missing_model=missing)
 
 
+async def structured[M: BaseModel](
+    client: ChutesClient,
+    settings: Settings,
+    messages: list[dict],
+    *,
+    purpose: str,
+    out_cls: type[M],
+    schema_name: str,
+    temperature: float = 0.0,
+) -> tuple[M, str]:
+    """One structured text call by the same fallback ladder as ``extract`` (the German exercises,
+    docs/features/german.md): the validated result and the model that gave it."""
+    result, model, _ = await _ladder(
+        client,
+        settings,
+        messages,
+        purpose=purpose,
+        vision=False,
+        out_cls=out_cls,
+        schema=out_cls.model_json_schema(),
+        schema_name=schema_name,
+        temperature=temperature,
+    )
+    return result, model
+
+
 async def _ladder[M: BaseModel](
     client: ChutesClient,
     settings: Settings,
@@ -207,6 +236,7 @@ async def _ladder[M: BaseModel](
     out_cls: type[M],
     schema: dict[str, Any],
     schema_name: str,
+    temperature: float = 0.0,
 ) -> tuple[M, str, str | None]:
     """Primary model (one repair retry) -> fallback model; returns (result, model, missing primary model or None).
 
@@ -230,6 +260,7 @@ async def _ladder[M: BaseModel](
             out_cls=out_cls,
             schema=schema,
             schema_name=schema_name,
+            temperature=temperature,
         )
 
     return await _with_fallback(client, settings, run, vision=vision, what=schema_name)
@@ -412,6 +443,7 @@ async def _attempt[M: BaseModel](
     out_cls: type[M],
     schema: dict[str, Any],
     schema_name: str,
+    temperature: float = 0.0,
 ) -> M | None:
     """Call ``model`` and validate; on invalid output retry up to ``retries`` times. None = unusable output.
 
@@ -430,6 +462,7 @@ async def _attempt[M: BaseModel](
                 json_schema=schema,
                 schema_name=schema_name,
                 max_tokens=max_tokens,
+                temperature=temperature,
             )
         except AIBadResponse as e:
             log.warning("model %s gave an unusable response: %s", model, e)
@@ -483,6 +516,7 @@ def _messages(inp: ExtractInput) -> list[dict]:
         clarification=inp.clarification,
         force_query=inp.force_query,
         related=inp.related,
+        mode=inp.mode,
     )
     content: str | list[dict] = user_text
     if inp.images:
@@ -496,9 +530,30 @@ def _image_part(data: bytes, mime: str) -> dict:
 
 
 def _output(ext: Extraction, inp: ExtractInput, model: str, *, missing_model: str | None = None) -> ExtractOutput:
-    ext = _drop_pointless_ask(_apply_overrides(ext, inp), inp.text)
+    ext = _drop_pointless_ask(apply_mode(_apply_overrides(ext, inp), inp.mode), inp.text)
     log.info("extracted with %s: intent=%s items=%d", model, ext.intent, len(ext.items))
     return ExtractOutput(extraction=ext, model=model, prompt_version=PROMPT_VERSION, missing_model=missing_model)
+
+
+def apply_mode(ext: Extraction, mode: str | None) -> Extraction:
+    """New items of a "reminder" message are reminders; of a "dump" message ideas / notes / links / memes / quotes /
+    other, without a time, repetition or lead (a reminder becomes a note). Questions and edits are not touched
+    (docs/features/german.md §1)."""
+    if mode not in ("reminder", "dump") or ext.intent != "save" or not ext.items:
+        return ext
+    items = []
+    for item in ext.items:
+        if mode == "reminder" and item.kind not in REMINDER_KINDS:
+            item = item.model_copy(update={"kind": "reminder"})
+        elif mode == "dump":
+            update: dict[str, Any] = {"when": None, "rrule": None, "lead": None}
+            if item.kind not in DUMP_KINDS:
+                update["kind"] = "note"
+            item = item.model_copy(update=update)
+            item = item.model_copy(update={"steps": [s.model_copy(update={"when": None}) for s in item.steps]})
+        items.append(item)
+    ask = ext.ask if mode == "reminder" else None  # a time question makes no sense without times
+    return ext.model_copy(update={"items": items, "ask": ask})
 
 
 def _apply_overrides(ext: Extraction, inp: ExtractInput) -> Extraction:

@@ -17,7 +17,7 @@ async def test_live_example_gets_a_period_card(
 ) -> None:
     frozen.set(local(2026, 10, 6, 13, 36))
     raw = await add_raw("На этой неделе посмотреть расбери пай")
-    fake_ai.push({"items": [{"kind": "task", "title": "Посмотреть Raspberry Pi", "when": WEEK}]})
+    fake_ai.push({"items": [{"kind": "reminder", "title": "Посмотреть Raspberry Pi", "when": WEEK}]})
     await processor.handle_message(ctx, {"raw_id": raw.id})
 
     [item] = await items_of_raw(raw.id)
@@ -35,7 +35,7 @@ async def test_live_example_gets_a_period_card(
 
 async def test_someday_task_gets_a_card_without_a_date(ctx, add_raw, fake_ai, bot, items_of_raw, occurrences_of):
     raw = await add_raw("когда-нибудь выучить испанский")
-    fake_ai.push({"items": [{"kind": "task", "title": "Выучить испанский", "when": SOMEDAY}]})
+    fake_ai.push({"items": [{"kind": "reminder", "title": "Выучить испанский", "when": SOMEDAY}]})
     await processor.handle_message(ctx, {"raw_id": raw.id})
 
     [item] = await items_of_raw(raw.id)
@@ -58,7 +58,7 @@ async def test_someday_idea_only_gets_a_reaction(ctx, add_raw, fake_ai, bot, ite
 async def test_reply_moves_the_item_to_next_week(
     ctx, add_raw, fake_ai, bot, make_items, t0, local, get, occurrences_of
 ) -> None:
-    [created] = await make_items({"kind": "task", "title": "Шины", "when": {"day": "+1"}}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Шины", "when": {"day": "+1"}}, now=t0)
     raw = await add_raw("перенеси на следующую неделю", status="done")
     fake_ai.push({"intent": "edit", "edit": {"when": {"text": "на следующую неделю", "period": "next_week"}}})
     await processor.handle_edit(ctx, {"raw_id": raw.id, "item_id": created.item.id})
@@ -71,7 +71,9 @@ async def test_reply_moves_the_item_to_next_week(
 
 
 async def test_time_button_answered_with_someday(ctx, fake_ai, bot, make_items, t0, get, occurrences_of) -> None:
-    [created] = await make_items({"kind": "task", "title": "Испанский", "when": {"day": "+1", "time": "15:00"}}, now=t0)
+    [created] = await make_items(
+        {"kind": "reminder", "title": "Испанский", "when": {"day": "+1", "time": "15:00"}}, now=t0
+    )
     fake_ai.push({"intent": "edit", "edit": {"when": SOMEDAY}})
     await processor.handle_edit_time(ctx, {"item_id": created.item.id, "text": "когда-нибудь", "message_id": 560})
 

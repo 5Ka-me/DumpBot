@@ -19,7 +19,7 @@ VISA = {
     "intent": "save",
     "items": [
         {
-            "kind": "task",
+            "kind": "reminder",
             "title": "Прогуглить про визу в Черногорию",
             "when": {"text": "в 17", "time": "17:00", "role": "event"},
             "conf": "high",
@@ -28,13 +28,15 @@ VISA = {
     "ask": {"q": "Напомнить в 17:00 или 05:00?", "options": ["17:00", "05:00"]},
 }
 MEETING = {
-    "items": [{"kind": "event", "title": "Встреча с Олегом", "when": {"text": "в 8", "time": "20:00"}, "conf": "low"}],
+    "items": [
+        {"kind": "reminder", "title": "Встреча с Олегом", "when": {"text": "в 8", "time": "20:00"}, "conf": "low"}
+    ],
     "ask": {"q": "В 8 утра или вечера?", "options": ["08:00", "20:00"]},
 }
 
 
 def ask_of(when: dict[str, Any], options: list[str], conf: str = "high", **item: Any) -> Extraction:
-    spec = {"kind": "task", "title": "Дело", "when": when, "conf": conf, **item}
+    spec = {"kind": "reminder", "title": "Дело", "when": when, "conf": conf, **item}
     return Extraction.model_validate({"items": [spec], "ask": {"q": "Когда?", "options": options}})
 
 
@@ -169,8 +171,8 @@ def test_the_question_about_another_item_is_judged_by_that_item():
     ext = Extraction.model_validate(
         {
             "items": [
-                {"kind": "task", "title": "Созвон", "when": {"text": "в 17", "time": "17:00"}},
-                {"kind": "event", "title": "Встреча", "when": {"text": "в 8", "time": "20:00"}, "conf": "low"},
+                {"kind": "reminder", "title": "Созвон", "when": {"text": "в 17", "time": "17:00"}},
+                {"kind": "reminder", "title": "Встреча", "when": {"text": "в 8", "time": "20:00"}, "conf": "low"},
             ],
             "ask": {"item": 1, "q": "В 8 утра или вечера?", "options": ["08:00", "20:00"]},
         }
@@ -181,7 +183,7 @@ def test_the_question_about_another_item_is_judged_by_that_item():
 
 
 def test_no_question_no_change():
-    ext = Extraction.model_validate({"items": [{"kind": "task", "title": "Дело", "when": {"text": "в 17"}}]})
+    ext = Extraction.model_validate({"items": [{"kind": "reminder", "title": "Дело", "when": {"text": "в 17"}}]})
     assert _drop_pointless_ask(ext) is ext
 
 
@@ -213,8 +215,13 @@ def test_the_half_of_the_day_of_another_item_does_not_pin_a_bare_hour():
     ext = Extraction.model_validate(
         {
             "items": [
-                {"kind": "task", "title": "Отвезти детей", "when": {"text": "утром", "time": "morning"}},
-                {"kind": "task", "title": "Забрать посылку", "when": {"text": "в 8", "time": "20:00"}, "conf": "low"},
+                {"kind": "reminder", "title": "Отвезти детей", "when": {"text": "утром", "time": "morning"}},
+                {
+                    "kind": "reminder",
+                    "title": "Забрать посылку",
+                    "when": {"text": "в 8", "time": "20:00"},
+                    "conf": "low",
+                },
             ],
             "ask": {"item": 1, "q": "В 8 утра или вечера?", "options": ["08:00", "20:00"]},
         }
@@ -225,7 +232,7 @@ def test_the_half_of_the_day_of_another_item_does_not_pin_a_bare_hour():
 async def test_extract_reads_the_whole_message_for_the_half_of_the_day(fake, client, settings):
     fake.chat_json(
         {
-            "items": [{"kind": "task", "title": "Сдать анализы", "when": {"text": "часов в 8", "time": "20:00"}}],
+            "items": [{"kind": "reminder", "title": "Сдать анализы", "when": {"text": "часов в 8", "time": "20:00"}}],
             "ask": {"q": "В 8 утра или вечера?", "options": ["08:00", "20:00"]},
         }
     )

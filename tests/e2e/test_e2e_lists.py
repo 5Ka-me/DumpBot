@@ -25,7 +25,7 @@ def wall(dt: datetime) -> str:
 
 
 def task(title: str, when: dict[str, Any]) -> dict[str, Any]:
-    return {"intent": "save", "items": [{"kind": "task", "title": title, "when": when}]}
+    return {"intent": "save", "items": [{"kind": "reminder", "title": title, "when": when}]}
 
 
 def command(e2e: Any, text: str) -> int:

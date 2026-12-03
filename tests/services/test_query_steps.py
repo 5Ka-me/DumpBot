@@ -16,7 +16,7 @@ from dumpbot.db.models import Item, ItemLink, Occurrence
 from dumpbot.services import items, query
 
 MOVE = {
-    "kind": "task",
+    "kind": "reminder",
     "title": "Переезд",
     "when": {"text": "в субботу", "day": "SA"},
     "steps": [
@@ -42,9 +42,9 @@ async def _link(session, item_id: int, related_id: int) -> None:
 
 async def test_candidates_match_any_subject_word_best_rank_first(session, make, now, local):
     [sony, cover, _, _] = await make(
-        {"kind": "purchase", "title": "Купить наушники Sony"},
-        {"kind": "purchase", "title": "Чехол для наушников"},
-        {"kind": "purchase", "title": "Купить молоко"},
+        {"kind": "reminder", "title": "Купить наушники Sony"},
+        {"kind": "reminder", "title": "Чехол для наушников"},
+        {"kind": "reminder", "title": "Купить молоко"},
         {"kind": "note", "title": "Погода хорошая"},
         now=local(2026, 9, 12, 10, 0),
     )
@@ -57,9 +57,11 @@ async def test_candidates_match_any_subject_word_best_rank_first(session, make, 
 async def test_generic_words_bring_no_candidates(session, make, now, local):
     # the live case: «Покушать» was saved from "напомни через час покушать", «Позвонить маме завтра» shares "завтра"
     await make(
-        {"kind": "task", "title": "Покушать"}, now=local(2026, 10, 6, 8, 0), source_text="напомни через час покушать"
+        {"kind": "reminder", "title": "Покушать"},
+        now=local(2026, 10, 6, 8, 0),
+        source_text="напомни через час покушать",
     )
-    await make({"kind": "task", "title": "Позвонить маме завтра"}, now=local(2026, 10, 5, 8, 0))
+    await make({"kind": "reminder", "title": "Позвонить маме завтра"}, now=local(2026, 10, 5, 8, 0))
     [visa] = await make({"kind": "note", "title": "Виза в Черногорию: нужен паспорт"}, now=local(2026, 9, 1, 8, 0))
 
     text = "Напомни часов в 17 прогуглить про визу в черногорию"
@@ -81,13 +83,13 @@ async def test_candidates_are_open_items_only(session, make, now, local, prefs):
     day = local(2026, 10, 5, 9, 0)
     today = {"text": "сегодня в 12", "day": "+0", "time": "12:00"}
     [open_, done, gone, done_occ, series, idea, overdue] = await make(
-        {"kind": "task", "title": "Таблетки"},
-        {"kind": "task", "title": "Таблетки", "when": today},
-        {"kind": "task", "title": "Таблетки удалённые"},
-        {"kind": "task", "title": "Таблетки по старому", "when": today},
-        {"kind": "task", "title": "Таблетки по расписанию", "when": today, "rrule": "FREQ=DAILY"},
+        {"kind": "reminder", "title": "Таблетки"},
+        {"kind": "reminder", "title": "Таблетки", "when": today},
+        {"kind": "reminder", "title": "Таблетки удалённые"},
+        {"kind": "reminder", "title": "Таблетки по старому", "when": today},
+        {"kind": "reminder", "title": "Таблетки по расписанию", "when": today, "rrule": "FREQ=DAILY"},
         {"kind": "idea", "title": "Таблетки в новой упаковке"},
-        {"kind": "task", "title": "Купить таблетки", "when": today},
+        {"kind": "reminder", "title": "Купить таблетки", "when": today},
         now=day,
     )
     await items.mark_done(session, done.occurrence.id, day, prefs)
@@ -108,11 +110,11 @@ async def test_candidates_are_open_items_only(session, make, now, local, prefs):
 
 async def test_candidates_skip_the_message_itself_old_deleted_and_steps(session, make, now, local, new_raw):
     raw = await new_raw("наушники")
-    [own] = await make({"kind": "purchase", "title": "Наушники"}, now=now, raw=raw)
-    [old] = await make({"kind": "purchase", "title": "Наушники старые"}, now=local(2025, 10, 5, 10, 0))
-    [year] = await make({"kind": "purchase", "title": "Наушники годовалые"}, now=local(2025, 10, 7, 10, 0))
-    [gone] = await make({"kind": "purchase", "title": "Наушники удалённые"}, now=now)
-    [parent] = await make({"kind": "task", "title": "Сборы", "steps": [{"title": "Взять наушники"}]}, now=now)
+    [own] = await make({"kind": "reminder", "title": "Наушники"}, now=now, raw=raw)
+    [old] = await make({"kind": "reminder", "title": "Наушники старые"}, now=local(2025, 10, 5, 10, 0))
+    [year] = await make({"kind": "reminder", "title": "Наушники годовалые"}, now=local(2025, 10, 7, 10, 0))
+    [gone] = await make({"kind": "reminder", "title": "Наушники удалённые"}, now=now)
+    [parent] = await make({"kind": "reminder", "title": "Сборы", "steps": [{"title": "Взять наушники"}]}, now=now)
     await items.delete_item(session, gone.item.id, now)
     await session.commit()
 
@@ -133,26 +135,26 @@ async def test_candidates_ignore_numbers_and_operators_and_keep_five(session, ma
 
 async def test_candidates_rank_title_words_and_more_words_first(session, make, now, local):
     # a word in the title beats one only in the message a multi-item save came from; more shared words beat one
-    [dentist] = await make({"kind": "task", "title": "Записаться к стоматологу"}, now=local(2026, 9, 1, 10, 0))
+    [dentist] = await make({"kind": "reminder", "title": "Записаться к стоматологу"}, now=local(2026, 9, 1, 10, 0))
     for day in range(10, 15):
         await make(
-            {"kind": "purchase", "title": f"Купить молоко {day}"},
+            {"kind": "reminder", "title": f"Купить молоко {day}"},
             now=local(2026, 9, day, 10, 0),
             source_text="купить молоко и записаться к стоматологу",
         )
     rows = await query.related_candidates(session, "стоматолог", now)
     assert len(rows) == 5 and rows[0].item_id == dentist.item.id
-    [sony] = await make({"kind": "purchase", "title": "Наушники Sony"}, now=local(2026, 8, 1, 10, 0))
+    [sony] = await make({"kind": "reminder", "title": "Наушники Sony"}, now=local(2026, 8, 1, 10, 0))
     rows = await query.related_candidates(session, "наушники Sony стоматолог", now)
     assert [r.item_id for r in rows[:2]] == [sony.item.id, dentist.item.id]
 
 
 async def test_a_leaked_verb_does_not_crowd_out_the_subject(session, make, now, local):
     # five newer «Принять …» and the tablets saved on 1 Sep: "принять" is no subject, the tablets come up
-    [tablets] = await make({"kind": "purchase", "title": "Купить таблетки от давления"}, now=local(2026, 9, 1, 10, 0))
+    [tablets] = await make({"kind": "reminder", "title": "Купить таблетки от давления"}, now=local(2026, 9, 1, 10, 0))
     others = ("Принять посылку", "Принять решение по ипотеке", "Принять душ перед выходом", "Принять работу у мастера")
     for day, title in enumerate([*others, "Принять звонок от HR"], start=10):
-        await make({"kind": "task", "title": title}, now=local(2026, 9, day, 10, 0), source_text=title.lower())
+        await make({"kind": "reminder", "title": title}, now=local(2026, 9, day, 10, 0), source_text=title.lower())
     rows = await query.related_candidates(session, "напомни в 21 принять таблетки", now)
     assert [r.item_id for r in rows] == [tablets.item.id]
 
@@ -161,7 +163,7 @@ async def test_a_leaked_verb_does_not_crowd_out_the_subject(session, make, now, 
 
 
 async def test_card_extras_of_a_parent_a_step_and_related_items(session, make, now, local, prefs):
-    [old] = await make({"kind": "task", "title": "Купить коробки"}, now=local(2026, 9, 12, 10, 0))
+    [old] = await make({"kind": "reminder", "title": "Купить коробки"}, now=local(2026, 9, 12, 10, 0))
     [parent] = await make(MOVE, now=now)
     steps = await _steps(session, parent.item.id)
     await _link(session, parent.item.id, old.item.id)
@@ -205,7 +207,7 @@ async def test_tasks_show_timed_steps_with_the_parent_and_the_parent_with_progre
     # untimed steps are not top-level rows anywhere but in their parent's card
     recent = await query.recent(session)
     assert [r.title for r in recent] == ["Заказать машину", "Переезд"]
-    found = await query.run_query(session, QuerySpec(kinds=["task"]), prefs, now)
+    found = await query.run_query(session, QuerySpec(kinds=["reminder"]), prefs, now)
     assert sorted(r.title for r in found) == ["Заказать машину", "Переезд"]
     llm = query.rows_for_llm(rows, prefs)
     assert llm[0]["step_of"] == "Переезд" and llm[1]["steps_done"] == "1/3"
@@ -248,7 +250,7 @@ async def test_untimed_step_moved_to_a_time_shows_up(session, make, now, prefs):
 async def test_card_extras_carry_the_span_of_a_step(session, make, now, prefs):
     """A step «на следующей неделе»: the parent's checklist names the span, not the date of its reminder (2)."""
     spec = {
-        "kind": "task",
+        "kind": "reminder",
         "title": "Переезд",
         "steps": [{"title": "Упаковать вещи", "when": {"text": "на следующей неделе", "period": "next_week"}}],
     }

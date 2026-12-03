@@ -157,7 +157,7 @@ HEARD_MAX: Final = 120  # "🎤 «…»": the transcript of a voice note, clippe
 PARENT_TITLE_MAX: Final = 60
 RELATED_SHOWN: Final = 2  # titles named on the card's "🔗 похоже на" line
 RELATED_SENT: Final = 3  # cards sent by [🔗 Похожее]
-SPLIT_KINDS: Final[frozenset[str]] = frozenset({"task"})  # cards with [🪄 Разбить на шаги]
+SPLIT_KINDS: Final[frozenset[str]] = frozenset({"reminder"})  # cards with [🪄 Разбить на шаги]
 # Room kept free for lines that follow a long list (section headers, counters).
 _TAIL_RESERVE: Final = 300
 
@@ -1200,8 +1200,8 @@ ITEM_LISTS: Final = frozenset({LIST_TASKS, LIST_WEEKLY})
 TODAY_EMPTY: Final = "На сегодня ничего не запланировано."
 YESTERDAY_TITLE: Final = "Вчерашний итог"
 YESTERDAY_NOTE: Final = "не успел прислать"
-TASKS_TITLE: Final = "📋 Открытые задачи"
-TASKS_EMPTY: Final = "Открытых задач нет 🎉"
+TASKS_TITLE: Final = "📋 Открытые напоминания"
+TASKS_EMPTY: Final = "Открытых напоминаний нет 🎉"
 LIST_MORE_HINT: Final = "<i>Кнопки — у первых 20 дел; остальные — в /tasks или в Mini App</i>"
 TASKS_MORE_HINT: Final = "<i>Кнопки — у первых 20 дел; остальные — в Mini App</i>"
 
@@ -1483,7 +1483,7 @@ def evening_digest(data: DigestData, prefs: Prefs, now: datetime, *, lines: List
 WEEKLY_TITLE: Final = "Обзор недели"
 WEEKLY_SOMEDAY_TITLE: Final = "🌙 <b>Когда-нибудь</b>"
 WEEKLY_UNANSWERED_TITLE: Final = "🔕 <b>Напоминания без ответа</b>"
-WEEKLY_UNDATED_TITLE: Final = "📋 <b>Задачи без даты</b>"
+WEEKLY_UNDATED_TITLE: Final = "📋 <b>Без даты</b>"
 WEEKLY_CLEAR: Final = "Всё разобрано 🎉"
 
 
@@ -1665,7 +1665,7 @@ def help_text() -> str:
             " шум без речи не сохраняю — «🔁 Ещё раз»",
             "• в одном сообщении может быть несколько дел — разберу на отдельные записи",
             "• «завтра в 15 созвон», «купить молоко», «каждый понедельник в 9 планёрка»",
-            "• заметки, идеи, мемы и ссылки отмечаю реакцией 👌, задачи и события — карточкой с кнопками",
+            "• с #св — в свалку (идеи, заметки: реакция 👌), без — дела с карточкой; #de — немецкий (5 мин)",
             "",
             "<b>Вопросы</b>",
             "• «что у меня завтра?», «какие идеи про отпуск я сохранял?»",
@@ -1673,7 +1673,7 @@ def help_text() -> str:
             "",
             "<b>Правка</b>",
             "• ответь (reply) на карточку текстом: «перенеси на пятницу 18:00», «напомни за час», «это идея», «удали»",
-            "• запись без карточки (заметка, идея) — ответом на своё сообщение: «это задача, напомни вечером»",
+            "• запись без карточки (заметка, идея) — ответом на своё сообщение: «это напоминание, на вечер»",
             "• или нажми «✏️ Изменить» в карточке",
             "• или опиши: «закрой задачу про документацию», «купил молоко» — одну подходящую запись меняю сразу"
             " (↩️ Отменить вернёт как было), из нескольких — спрошу какую",
@@ -1721,12 +1721,12 @@ def help_text() -> str:
             "",
             "<b>Команды</b>",
             "/today — план на сегодня",
-            "/tasks — открытые задачи",
+            "/tasks (/reminders) — напоминания",
             "/someday — когда-нибудь (без срока)",
             "/recent — последние записи",
             "/search <i>текст</i> — поиск",
             "/ask <i>вопрос</i> — вопрос по сохранённому",
-            "/recurring — повторяющиеся задачи",
+            "/recurring — повторы",
             "/settings — часовой пояс, время, тихие часы, дайджесты, бюджет, голос",
             "/usage — расходы на ИИ за месяц",
             "/cancel — отменить ввод",
@@ -1759,7 +1759,7 @@ class AskField(NamedTuple):
 
 ASK_FIELDS: Final[dict[str, AskField]] = {
     "tz": AskField("часовой пояс", "tz", "tz"),
-    "task_default_time": AskField("задача без времени", "time", "main"),
+    "task_default_time": AskField("напоминание без времени", "time", "main"),
     **{f"slot_{s}": AskField(SLOT_LABELS[s], "time", "slots") for s in SLOT_NAMES},
     "weekend_time": AskField("на выходных (суббота)", "time", "slots"),
     "bare_date_time": AskField("дата без времени", "time", "slots"),
@@ -1827,7 +1827,7 @@ def settings_menu(prefs: Prefs) -> MenuView:
         "⚙️ <b>Настройки</b>",
         "",
         f"🌍 Часовой пояс: {esc(prefs.tz)}",
-        f"📌 Задача без времени: {fmt_time(prefs.task_default_time)}",
+        f"📌 Напоминание без времени: {fmt_time(prefs.task_default_time)}",
         f"🕘 Время суток: {slots}",
         f"   выходные — сб {fmt_time(prefs.weekend_time)}, дата без времени — {fmt_time(prefs.bare_date_time)}",
         f"🌙 Тихие часы: {fmt_time(prefs.quiet_start)}–{fmt_time(prefs.quiet_end)} ({_on_off(prefs.quiet_enabled)})",
@@ -1842,7 +1842,7 @@ def settings_menu(prefs: Prefs) -> MenuView:
     kb = markup(
         [
             button("🌍 Часовой пояс", SetCb(key="menu", v="tz")),
-            _ask_button("📌 Задача без времени", "task_default_time"),
+            _ask_button("📌 Без времени", "task_default_time"),
         ],
         [button("🕘 Время суток", SetCb(key="menu", v="slots")), button("🌙 Тихие часы", SetCb(key="menu", v="quiet"))],
         [button("📰 Дайджесты", SetCb(key="menu", v="digest")), button("💰 Бюджет", SetCb(key="menu", v="budget"))],
@@ -1879,7 +1879,7 @@ def settings_quiet_menu(prefs: Prefs) -> MenuView:
     text = "\n".join(
         [
             f"🌙 <b>Тихие часы</b>: {fmt_time(prefs.quiet_start)}–{fmt_time(prefs.quiet_end)}, {state}",
-            "В тихие часы не приходят автоматические сообщения (дайджесты, задачи без времени) — они придут"
+            "В тихие часы не приходят автоматические сообщения (дайджесты, напоминания без времени) — они придут"
             " в конце тихих часов. Явно заданное время («в 23:30») присылается как обычно.",
             "",
             SETTINGS_NOTE,

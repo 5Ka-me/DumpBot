@@ -81,7 +81,7 @@ def test_dispatcher_wiring(settings_factory, tg) -> None:
     dp = build_dispatcher(ctx)
 
     assert dp["ctx"] is ctx
-    assert [r.name for r in dp.sub_routers] == ["commands", "settings", "edit", "callbacks", "capture"]
+    assert [r.name for r in dp.sub_routers] == ["commands", "settings", "edit", "german", "callbacks", "capture"]
     owner_only = [m for m in dp.update.outer_middleware if isinstance(m, OwnerOnly)]
     assert [m.owner_id for m in owner_only] == [OWNER]
     assert sum(isinstance(m, InFlight) for m in dp.update.outer_middleware) == 1
@@ -97,6 +97,9 @@ def test_bot_commands_are_valid() -> None:
     )
     assert all(c.isascii() and c.islower() and 1 <= len(c) <= 32 for c in names)
     assert all(1 <= len(d) <= 256 for _, d in BOT_COMMANDS)
+    described = dict(BOT_COMMANDS)
+    assert (described["tasks"], described["recurring"]) == ("Открытые напоминания", "Повторяющиеся напоминания")
+    assert "reminders" not in described  # an alias of /tasks, kept out of the menu
 
 
 # --- setup mode (OWNER_ID=0) -------------------------------------------------------------------------------------

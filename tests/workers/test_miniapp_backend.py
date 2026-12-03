@@ -81,7 +81,7 @@ async def test_telegram_messages_keep_the_telegram_source(add_raw, db) -> None:
 
 
 async def test_edit_time_from_the_app_returns_its_outcome(ctx, make_items, fake_ai, bot, t0) -> None:
-    [created] = await make_items({"kind": "task", "title": "Созвон"}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Созвон"}, now=t0)
     fake_ai.push(WHEN_FR)
     result = await processor.handle_edit_time(
         ctx, {"item_id": created.item.id, "text": "в пятницу в 18", "now": t0.isoformat(), "app": True}
@@ -91,7 +91,7 @@ async def test_edit_time_from_the_app_returns_its_outcome(ctx, make_items, fake_
 
 
 async def test_edit_time_from_the_app_failures(ctx, make_items, fake_ai, bot, t0) -> None:
-    [created] = await make_items({"kind": "task", "title": "Созвон"}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Созвон"}, now=t0)
     payload = {"item_id": created.item.id, "text": "как-нибудь", "app": True}
     fake_ai.push(AIBadResponse("bad"))
     assert (await processor.handle_edit_time(ctx, payload))["reason"] == "failed"
@@ -101,21 +101,21 @@ async def test_edit_time_from_the_app_failures(ctx, make_items, fake_ai, bot, t0
 
 
 async def test_edit_time_from_the_chat_still_returns_nothing(ctx, make_items, fake_ai, bot, t0) -> None:
-    [created] = await make_items({"kind": "task", "title": "Созвон"}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Созвон"}, now=t0)
     fake_ai.push(WHEN_FR)
     assert await processor.handle_edit_time(ctx, {"item_id": created.item.id, "text": "в пятницу в 18"}) is None
     assert len(bot.sent) == 1  # the new card
 
 
 async def test_split_from_the_app_returns_its_outcome(ctx, make_items, fake_ai, bot, t0) -> None:
-    [created] = await make_items({"kind": "task", "title": "Переезд"}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Переезд"}, now=t0)
     fake_ai.splits.append(["Коробки", "Машина"])
     result = await processor.handle_split(ctx, {"item_id": created.item.id, "app": True})
     assert result == {"ok": True, "reason": None, "message": None, "steps": 2}
     again = await processor.handle_split(ctx, {"item_id": created.item.id, "app": True})
     assert again["ok"] is False and again["reason"] == "has_steps"
     fake_ai.splits.append(AIBadResponse("bad"))
-    [other] = await make_items({"kind": "task", "title": "Ремонт"}, now=t0)
+    [other] = await make_items({"kind": "reminder", "title": "Ремонт"}, now=t0)
     failed = await processor.handle_split(ctx, {"item_id": other.item.id, "app": True})
     assert failed["reason"] == "failed" and failed["message"] == processor.FAILED_SPLIT_TEXT
     assert (await processor.handle_split(ctx, {"item_id": 999, "app": True}))["reason"] == "gone"

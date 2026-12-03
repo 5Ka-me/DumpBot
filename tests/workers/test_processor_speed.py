@@ -32,7 +32,7 @@ async def save_items_of(sessionmaker, raw: RawMessage) -> None:
         await items.create_items(
             s,
             raw=raw,
-            extraction=Extraction(items=[ExtractedItem(kind="purchase", title="Купить молоко")]),
+            extraction=Extraction(items=[ExtractedItem(kind="reminder", title="Купить молоко")]),
             source="text",
             source_text=raw.text,
             source_meta=None,
@@ -52,7 +52,7 @@ async def test_a_message_handed_over_goes_straight_to_the_budget_and_the_candida
     raw = await add_raw("купить молоко в 18")
     ctx.keep_fresh(raw)  # the capture router saved it a moment ago
     await processor._prefs(ctx)  # and the prefs were loaded within the minute (the scheduler does every tick)
-    fake_ai.push({"items": [{"kind": "purchase", "title": "Купить молоко", "when": {"text": "в 18", "time": "18:00"}}]})
+    fake_ai.push({"items": [{"kind": "reminder", "title": "Купить молоко", "when": {"text": "в 18", "time": "18:00"}}]})
     with meter.measure(trace=True) as m:
         await processor.handle_message(ctx, {"raw_id": raw.id})
     assert ctx.take_fresh(raw.id) is None
@@ -70,7 +70,7 @@ async def test_a_message_handed_over_goes_straight_to_the_budget_and_the_candida
 
 async def test_the_raw_is_marked_done_after_its_card(ctx, add_raw, fake_ai, bot, get) -> None:
     raw = await add_raw("купить молоко")
-    fake_ai.push({"items": [{"kind": "purchase", "title": "Купить молоко"}]})
+    fake_ai.push({"items": [{"kind": "reminder", "title": "Купить молоко"}]})
     status_at_card: list[str] = []
     send = bot.send_message
 
@@ -109,7 +109,7 @@ async def test_an_album_saved_before_a_crash_is_only_marked_done(ctx, add_raw, f
 async def test_a_reply_applied_before_a_crash_is_only_marked_done(
     ctx, add_raw, fake_ai, bot, sessionmaker, make_items, t0, get
 ) -> None:
-    [task] = await make_items({"kind": "task", "title": "Позвонить маме"}, now=t0)
+    [task] = await make_items({"kind": "reminder", "title": "Позвонить маме"}, now=t0)
     reply = await add_raw("лучше в 19", reply_item_id=task.item.id)
     async with sessionmaker() as s:  # the edit's once-key is committed with the edit
         s.add(OnceKey(key=f"edit:{reply.id}:{task.item.id}", created_at=t0))
@@ -120,7 +120,7 @@ async def test_a_reply_applied_before_a_crash_is_only_marked_done(
 
 
 async def test_a_reply_is_marked_done_after_its_card(ctx, add_raw, fake_ai, bot, make_items, t0, get, db) -> None:
-    [task] = await make_items({"kind": "task", "title": "Позвонить маме"}, now=t0)
+    [task] = await make_items({"kind": "reminder", "title": "Позвонить маме"}, now=t0)
     reply = await add_raw("лучше в 19", reply_item_id=task.item.id)
     ctx.keep_fresh(reply)
     fake_ai.push({"intent": "edit", "edit": {"action": "update", "when": {"text": "в 19", "time": "19:00"}}})
@@ -135,7 +135,7 @@ async def test_a_voice_note_reads_the_spend_once(ctx, add_raw, fake_ai, bot, stt
     meter.install(sessionmaker.kw["bind"])
     raw = await add_raw(None, content_type="voice", file_id="v1", duration=3, mime_type="audio/ogg")
     stt.results.append("купить молоко в 18")
-    fake_ai.push({"items": [{"kind": "purchase", "title": "Купить молоко", "when": {"text": "в 18", "time": "18:00"}}]})
+    fake_ai.push({"items": [{"kind": "reminder", "title": "Купить молоко", "when": {"text": "в 18", "time": "18:00"}}]})
     await processor._prefs(ctx)
     with usage.deferred() as job, meter.measure(trace=True) as m:
         await processor.handle_message(ctx, {"raw_id": raw.id})

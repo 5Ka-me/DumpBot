@@ -24,7 +24,7 @@ from dumpbot.services.ingest import UNHEARD_KEY
 OGG = b"OGG-BYTES"
 NOISE = "ааааааааааааааааааааа"
 CREDITS = "Субтитры сделал DimaTorzok"
-SAVE_TASK = {"items": [{"kind": "task", "title": "Купить хлеб"}]}
+SAVE_TASK = {"items": [{"kind": "reminder", "title": "Купить хлеб"}]}
 
 
 def buttons(call: dict) -> list[tuple[str, str]]:
@@ -196,7 +196,7 @@ async def test_again_without_the_message(ctx) -> None:
 async def test_a_voice_reply_that_is_not_speech_changes_nothing(
     ctx, voice, bot, stt, wav, fake_ai, make_items, t0, get, jobs_all
 ) -> None:
-    [created] = await make_items({"kind": "task", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=t0)
     item_id = created.item.id
     raw = await voice(reply_item_id=item_id)
     stt.results = [NOISE, NOISE]
@@ -270,7 +270,7 @@ async def test_a_voice_note_with_a_caption_goes_on_the_caption(
 ) -> None:
     raw = await voice(text="купить батарейки")
     stt.results = [NOISE, NOISE]
-    fake_ai.push({"items": [{"kind": "purchase", "title": "Купить батарейки"}]})
+    fake_ai.push({"items": [{"kind": "reminder", "title": "Купить батарейки"}]})
 
     await processor.handle_message(ctx, {"raw_id": raw.id})
 
@@ -324,7 +324,7 @@ async def test_not_heard_after_a_voice_reply_to_a_reminder_is_about_its_item(
 ) -> None:
     """ "Не разобрал" answered by text (as it asks) or by voice is the edit of the item again, not a new message: the
     message is recorded with the item and the instance the voice note replied to."""
-    [created] = await make_items({"kind": "task", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Отчёт", "when": {"day": "+1", "time": "15:00"}}, now=t0)
     item_id, occ_id = created.item.id, created.occurrence.id
     raw = await voice(reply_item_id=item_id)
     stt.results = [NOISE, NOISE]

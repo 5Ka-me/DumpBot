@@ -335,7 +335,7 @@ class Seed:
         self,
         title: str = "Купить наушники",
         *,
-        kind: str = "task",
+        kind: str = "reminder",
         when: When | None = None,
         rrule: str | None = None,
         lead: list[int] | None = None,

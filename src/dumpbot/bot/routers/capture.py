@@ -9,7 +9,11 @@ what it answers (``reply_target``):
 - the owner's own message -> an edit of the item saved from it; several items -> "Какую запись изменить?";
 - the clarifying question 🤔 (text) -> its answer (job "clarify", like an option button);
 - "Какую запись изменить?" with a number -> that item (job "edit", like its button);
-- the /search prompt (text) -> the search; the /ask prompt -> the question (query mode).
+- the /search prompt (text) -> the search; the /ask prompt -> the question (query mode);
+- a German exercise (text) -> its answer; a verdict / free practice answer -> a message of the German mode; the
+  times prompt -> the times (docs/features/german.md §2).
+Any other message goes by the bot mode (``route_mode``, docs/features/german.md §1): a mode hashtag switches it, the
+German mode hands text to the exercises, "reminder" / "dump" are stored with the message for the processor.
 An answer that no longer applies (the question was answered with a button) is saved like any message. Edited
 messages are not handled at all (editing the source message in Telegram does not change the item).
 """
@@ -18,6 +22,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final
 
 from aiogram import F, Router
@@ -26,8 +31,10 @@ from aiogram.types import Message
 
 from dumpbot import clock
 from dumpbot.bot import sender, views
-from dumpbot.bot.routers import commands
+from dumpbot.bot.routers import commands, german
+from dumpbot.domain import modes
 from dumpbot.services import ingest, query
+from dumpbot.services import modes as mode_svc
 from dumpbot.workers import jobs
 
 if TYPE_CHECKING:
@@ -83,6 +90,9 @@ class Reply:
     pick: tuple[int, int] | None = None  # (raw id of the edit, item id) picked from the candidates by number
     search: bool = False  # the /search prompt: the text is the search
     question: bool = False  # the /ask prompt: the message is a question
+    de_exercise: int | None = None  # a German exercise: the text is its answer (docs/features/german.md §2.6)
+    de_mode: bool = False  # a verdict / free practice answer: a message of the German mode
+    de_times: bool = False  # the prompt for the times of the German exercises
 
 
 def make_router() -> Router:
@@ -100,6 +110,8 @@ async def capture(message: Message, ctx: AppContext) -> None:
     async with ctx.sessionmaker() as session:
         reply = await reply_target(session, ctx, message)
         await session.commit()
+    if await _german_reply(ctx, message, reply):
+        return
     if reply.search:
         await commands.send_search(ctx, (message.text or "").strip())
         return
@@ -109,9 +121,80 @@ async def capture(message: Message, ctx: AppContext) -> None:
     elif len(reply.candidates) > 1:
         await _ask_which(ctx, message, reply.candidates)
         return
+    mode: dict[str, object] | None = None
+    if reply.item_id is None and not reply.question and not reply.candidates:
+        handled, mode = await route_mode(ctx, message)
+        if handled:
+            return
     await save(
-        ctx, message, force_query=reply.question, reply_item_id=reply.item_id, reply_occurrence_id=reply.occurrence_id
+        ctx,
+        message,
+        force_query=reply.question,
+        reply_item_id=reply.item_id,
+        reply_occurrence_id=reply.occurrence_id,
+        mode=mode,
     )
+
+
+async def _german_reply(ctx: AppContext, message: Message, reply: Reply) -> bool:
+    """A reply to a German exercise / verdict / the times prompt (docs/features/german.md §2): handled here when it
+    has text; anything else is a message of its own."""
+    text = (message.text or "").strip()
+    if not text or is_force_query(message):
+        return False
+    if reply.de_times:
+        await german.set_times(ctx, message)
+        return True
+    if reply.de_exercise is None and not reply.de_mode:
+        return False
+    now = message_time(message)
+    await mode_svc.switch(ctx, "de", now)
+    answer = modes.strip_tags(text) or text
+    if reply.de_exercise is not None:
+        await german.answer_text(ctx, message, answer, exercise_id=reply.de_exercise)
+    else:
+        await german.answer_text(ctx, message, answer, since=await mode_svc.since(ctx, now))
+    return True
+
+
+async def route_mode(ctx: AppContext, message: Message) -> tuple[bool, dict[str, object] | None]:
+    """The bot mode of a plain message (docs/features/german.md §1): a mode hashtag switches it, else the mode still on
+    applies (its 5 minutes start again). German text goes to the exercises (handled: True); a voice note or a
+    picture in the German mode leaves it. Returns (handled, the mode to store with the message)."""
+    if is_force_query(message):  # a "?" question: outside the modes
+        return False, None
+    now = message_time(message)
+    forwarded = message.forward_origin is not None
+    text = message.text or message.caption or ""
+    # Hashtags of a forwarded post are its author's, not a mode the owner chose.
+    tagged = modes.Tagged(None, text) if forwarded else modes.parse(text)
+    if tagged.mode is not None:
+        await mode_svc.switch(ctx, tagged.mode, now)
+        if tagged.only_tag and message.content_type == ContentType.TEXT:
+            await german.switch_only(ctx, message, tagged.mode)
+            return True, None
+        mode, explicit = tagged.mode, True
+    else:
+        mode = await mode_svc.current(ctx, now)
+        explicit = mode != modes.DEFAULT_MODE
+        if explicit:
+            await mode_svc.touch(ctx, now)
+    if mode == "de":
+        if message.content_type == ContentType.TEXT and tagged.text.strip() and not forwarded:
+            await german.answer_text(ctx, message, tagged.text.strip(), since=await mode_svc.since(ctx, now))
+            return True, None
+        await mode_svc.leave(ctx, now)
+        mode, explicit = modes.DEFAULT_MODE, False
+    return False, {"mode": mode, "explicit": explicit}
+
+
+def message_time(message: Message) -> datetime:
+    """When the owner sent the message: the mode's 5 minutes run between the owner's messages, also for updates
+    delivered late (after a downtime the pending ones arrive together)."""
+    at = message.date
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=UTC)
+    return min(at, clock.utcnow())
 
 
 async def save(
@@ -121,11 +204,17 @@ async def save(
     force_query: bool = False,
     reply_item_id: int | None = None,
     reply_occurrence_id: int | None = None,
+    mode: dict[str, object] | None = None,
 ) -> None:
-    """Save the message (``?`` at the start forces query mode too), queue its job, react 👀, wake the worker."""
+    """Save the message (``?`` at the start forces query mode too), queue its job, react 👀, wake the worker.
+    ``mode``: the bot mode it came in (``route_mode``)."""
     async with ctx.sessionmaker() as session:
         raw, created = await ingest.save_incoming(
-            session, message, force_query=force_query or is_force_query(message), reply_item_id=reply_item_id
+            session,
+            message,
+            force_query=force_query or is_force_query(message),
+            reply_item_id=reply_item_id,
+            mode=mode,
         )
         if created:
             await ingest.enqueue_processing(session, raw, clock.utcnow(), occurrence_id=reply_occurrence_id)
@@ -156,6 +245,13 @@ async def reply_target(session: AsyncSession, ctx: AppContext, message: Message)
     row = await sender.lookup(session, ctx.chat_id, replied.message_id)
     if row is None:
         return Reply()
+    if row.purpose == sender.PURPOSE_DE_TASK:
+        exercise_id = await german.exercise_of(session, replied.message_id)
+        return Reply(de_exercise=exercise_id, de_mode=exercise_id is None)
+    if row.purpose == sender.PURPOSE_DE_REPLY:
+        return Reply(de_mode=True)
+    if row.purpose == sender.PURPOSE_DE_TIMES:
+        return Reply(de_times=True)
     if row.item_id is not None:
         occurrence_id = row.occurrence_id if row.purpose in INSTANCE_PURPOSES else None
         return Reply(item_id=row.item_id, occurrence_id=occurrence_id)

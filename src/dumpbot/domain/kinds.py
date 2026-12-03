@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from typing import Final, Literal, get_args
 
-Kind = Literal["task", "event", "idea", "note", "purchase", "link", "meme", "quote", "other"]
+# A reminder (anything to do, attend or buy — not told apart) or a kind of the dump (docs/features/german.md §1).
+Kind = Literal["reminder", "idea", "note", "link", "meme", "quote", "other"]
 KINDS: Final[tuple[str, ...]] = get_args(Kind)
+REMINDER: Final = "reminder"
 
 KIND_LABELS: Final[dict[str, str]] = {
-    "task": "Задача",
-    "event": "Событие",
+    "reminder": "Напоминание",
     "idea": "Идея",
     "note": "Заметка",
-    "purchase": "Покупка",
     "link": "Ссылка",
     "meme": "Мем",
     "quote": "Цитата",
@@ -20,19 +20,26 @@ KIND_LABELS: Final[dict[str, str]] = {
 }
 
 KIND_EMOJI: Final[dict[str, str]] = {
-    "task": "📌",
-    "event": "📅",
+    "reminder": "📌",
     "idea": "💡",
     "note": "📝",
-    "purchase": "🛒",
     "link": "🔗",
     "meme": "😂",
     "quote": "💬",
     "other": "📦",
 }
 
+# The kinds before migration 0009, now all "reminder": old buttons, an older Mini App, undo data, a model's answer.
+LEGACY_KINDS: Final[frozenset[str]] = frozenset({"task", "event", "purchase"})
+
 # Kinds that can be done / not done and get a default reminder when no time is given.
-ACTIONABLE: Final[frozenset[str]] = frozenset({"task", "event", "purchase"})
+ACTIONABLE: Final[frozenset[str]] = frozenset({REMINDER})
+
+
+def normalize_kind(kind: str) -> str:
+    """A kind of today: "task" / "event" / "purchase" -> "reminder"; others as they are (checked by the caller)."""
+    return REMINDER if kind in LEGACY_KINDS else kind
+
 
 # Where the content of a message came from (affects prompt hints and confirmation logic).
 SourceKind = Literal["text", "voice", "photo", "forward", "link", "other"]

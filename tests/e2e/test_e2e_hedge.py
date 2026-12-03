@@ -23,7 +23,7 @@ def llm_settings() -> dict[str, Any]:
 
 
 def task(title: str, when: dict[str, Any]) -> dict[str, Any]:
-    return {"intent": "save", "items": [{"kind": "task", "title": title, "when": when}]}
+    return {"intent": "save", "items": [{"kind": "reminder", "title": title, "when": when}]}
 
 
 async def test_slow_primary_card_comes_from_the_fallback_asked_in_parallel(e2e: Any) -> None:
@@ -52,8 +52,8 @@ async def test_slow_primary_card_comes_from_the_fallback_asked_in_parallel(e2e: 
 
 async def test_primary_answering_503_is_skipped_for_the_next_message(e2e: Any) -> None:
     first, second = "Купить молоко", "Купить хлеб"
-    e2e.ai.script(first, {"intent": "save", "items": [{"kind": "purchase", "title": "Молоко"}]})
-    e2e.ai.script(second, {"intent": "save", "items": [{"kind": "purchase", "title": "Хлеб"}]})
+    e2e.ai.script(first, {"intent": "save", "items": [{"kind": "reminder", "title": "Молоко"}]})
+    e2e.ai.script(second, {"intent": "save", "items": [{"kind": "reminder", "title": "Хлеб"}]})
     e2e.ai.down.add(PRIMARY)
 
     first_id = e2e.tg.push_message(first)

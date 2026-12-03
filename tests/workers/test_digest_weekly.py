@@ -17,7 +17,7 @@ async def _morning_titles(session, at) -> list[str]:
 
 async def test_a_week_item_is_in_the_morning_digest_on_monday_and_friday(session, make_items, local) -> None:
     await make_items(
-        {"kind": "task", "title": "Raspberry Pi", "when": {"period": "this_week"}}, now=local(2026, 10, 5, 8)
+        {"kind": "reminder", "title": "Raspberry Pi", "when": {"period": "this_week"}}, now=local(2026, 10, 5, 8)
     )
     shown = [day for day in range(5, 12) if await _morning_titles(session, local(2026, 10, day, 9)) == ["Raspberry Pi"]]
     assert shown == [5, 9]  # Mon (the first day), Fri (the last working day); not Tue–Thu, not the weekend
@@ -26,20 +26,20 @@ async def test_a_week_item_is_in_the_morning_digest_on_monday_and_friday(session
 
 
 async def test_an_item_saved_mid_span_is_shown_the_day_it_was_saved(session, make_items, local) -> None:
-    await make_items({"kind": "task", "title": "Шины", "when": {"period": "this_week"}}, now=local(2026, 10, 7, 7))
+    await make_items({"kind": "reminder", "title": "Шины", "when": {"period": "this_week"}}, now=local(2026, 10, 7, 7))
     shown = [day for day in range(5, 12) if await _morning_titles(session, local(2026, 10, day, 9))]
     assert shown == [7, 9]
 
 
 async def test_a_month_ends_on_its_last_working_day(session, make_items, local) -> None:
-    await make_items({"kind": "task", "title": "Шины", "when": {"period": "this_month"}}, now=local(2026, 10, 1, 8))
+    await make_items({"kind": "reminder", "title": "Шины", "when": {"period": "this_month"}}, now=local(2026, 10, 1, 8))
     shown = [day for day in range(1, 32) if await _morning_titles(session, local(2026, 10, day, 9))]
     assert shown == [1, 30]  # Oct 31 is a Saturday
 
 
 async def test_the_item_of_the_stale_question_is_shown_that_day(session, make_items, local) -> None:
     [created] = await make_items(
-        {"kind": "task", "title": "Карта", "when": {"period": "this_week"}}, now=local(2026, 10, 5, 8)
+        {"kind": "reminder", "title": "Карта", "when": {"period": "this_week"}}, now=local(2026, 10, 5, 8)
     )
     wed = local(2026, 10, 7, 9)
     assert await _morning_titles(session, wed) == []
@@ -53,7 +53,7 @@ async def test_the_item_of_the_stale_question_is_shown_that_day(session, make_it
 
 async def test_a_morning_with_only_a_span_mid_week_is_empty(session, make_items, local) -> None:
     await make_items(
-        {"kind": "task", "title": "Raspberry Pi", "when": {"period": "this_week"}}, now=local(2026, 10, 5, 8)
+        {"kind": "reminder", "title": "Raspberry Pi", "when": {"period": "this_week"}}, now=local(2026, 10, 5, 8)
     )
     assert await digest.build_digest(session, "morning", Prefs(), local(2026, 10, 6, 9)) is None
     assert await digest.build_digest(session, "morning", Prefs(), local(2026, 10, 9, 9)) is not None
@@ -62,7 +62,7 @@ async def test_a_morning_with_only_a_span_mid_week_is_empty(session, make_items,
 async def test_the_weekly_review_sections(session, make_items, local) -> None:
     sunday = local(2026, 10, 11, 19)
     week, nxt, month, far = [
-        (await make_items({"kind": "task", "title": t, "when": {"period": p}}, now=local(2026, 10, 5, 8)))[0]
+        (await make_items({"kind": "reminder", "title": t, "when": {"period": p}}, now=local(2026, 10, 5, 8)))[0]
         for t, p in (
             ("Эта неделя", "this_week"),
             ("След. неделя", "next_week"),
@@ -75,9 +75,9 @@ async def test_the_weekly_review_sections(session, make_items, local) -> None:
         for n in range(7)
     ]
     [call] = await make_items(
-        {"kind": "task", "title": "Позвонить", "when": {"time": "12:00"}}, now=local(2026, 10, 8, 8)
+        {"kind": "reminder", "title": "Позвонить", "when": {"time": "12:00"}}, now=local(2026, 10, 8, 8)
     )
-    [plain] = await make_items({"kind": "task", "title": "Починить кран"}, now=local(2026, 10, 1, 8))
+    [plain] = await make_items({"kind": "reminder", "title": "Починить кран"}, now=local(2026, 10, 1, 8))
     for item_id, occ_id in ((call.item.id, call.occurrence.id), (week.item.id, week.occurrence.id)):
         session.add(
             Event(
@@ -103,7 +103,7 @@ async def test_the_weekly_review_sections(session, make_items, local) -> None:
 async def test_an_empty_review_is_not_built(session, make_items, local) -> None:
     sunday = local(2026, 10, 11, 19)
     assert await digest.build_weekly(session, Prefs(), sunday) is None
-    await make_items({"kind": "event", "title": "Созвон", "when": {"day": "+1", "time": "10:00"}}, now=sunday)
+    await make_items({"kind": "reminder", "title": "Созвон", "when": {"day": "+1", "time": "10:00"}}, now=sunday)
     assert await digest.build_weekly(session, Prefs(), sunday) is None  # a dated plan is no business of the review
 
 

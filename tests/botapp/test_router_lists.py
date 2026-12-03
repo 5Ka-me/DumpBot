@@ -173,7 +173,7 @@ async def test_tasks_series_line_does_not_repeat_its_next_instance(feed, updates
 
     [edit] = tg.edits
     assert edit.text.split("\n") == [
-        "<b>📋 Открытые задачи</b>",
+        "<b>📋 Открытые напоминания</b>",
         "1. ✅ сегодня 12:00 · 📌 <s>Таблетки</s> 🔁",
         "2. завтра 13:00 · 📌 Отчёт",
     ]
@@ -183,7 +183,7 @@ async def test_tasks_series_line_does_not_repeat_its_next_instance(feed, updates
 
 async def test_parent_closes_with_its_open_steps_and_undo_reopens_them(feed, updates, seed, tg) -> None:
     spec = {
-        "kind": "task",
+        "kind": "reminder",
         "title": "Переезд",
         "when": {"text": "в субботу", "day": "SA"},
         "steps": [{"title": "Упаковать вещи"}, {"title": "Отдать ключи"}],
@@ -249,7 +249,7 @@ async def test_morning_digest_numbers_overdue_too(feed, updates, seed, tg, froze
             s,
             raw=None,
             extraction=Extraction.model_validate(
-                {"items": [{"kind": "task", "title": "Вчерашнее", "when": {"time": "18:00"}}]}
+                {"items": [{"kind": "reminder", "title": "Вчерашнее", "when": {"time": "18:00"}}]}
             ),
             source="text",
             source_text=None,
@@ -448,7 +448,7 @@ async def test_lines_past_the_first_20_keep_the_hint_after_a_press(feed, updates
 
 async def test_undo_of_a_step_closed_by_its_parent_takes_the_whole_close_back(feed, updates, seed, tg) -> None:
     spec = {
-        "kind": "task",
+        "kind": "reminder",
         "title": "Переезд",
         "when": {"text": "сегодня в 18", "time": "18:00"},
         "steps": [{"title": "Упаковать", "when": {"text": "в 12", "time": "12:00"}}, {"title": "Ключи"}],
@@ -490,7 +490,7 @@ async def test_undo_of_a_step_closed_by_its_parent_takes_the_whole_close_back(fe
 
 async def test_undo_of_a_step_ticked_on_its_own_reopens_only_it(feed, updates, seed, tg, frozen) -> None:
     spec = {
-        "kind": "task",
+        "kind": "reminder",
         "title": "Переезд",
         "when": {"text": "сегодня в 18", "time": "18:00"},
         "steps": [{"title": "Упаковать", "when": {"text": "в 12", "time": "12:00"}}, {"title": "Ключи"}],

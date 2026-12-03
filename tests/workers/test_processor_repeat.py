@@ -12,7 +12,7 @@ from dumpbot.ai.schemas import EditPatch
 from dumpbot.db.models import Item, Occurrence, OnceKey, Reminder
 from dumpbot.services import items, processor
 
-DAILY_9 = {"kind": "task", "title": "Таблетки", "rrule": "FREQ=DAILY", "when": {"time": "09:00"}}
+DAILY_9 = {"kind": "reminder", "title": "Таблетки", "rrule": "FREQ=DAILY", "when": {"time": "09:00"}}
 
 
 def reply_to(call: dict) -> int | None:
@@ -56,7 +56,7 @@ async def test_a_reply_that_is_only_a_stop_phrase_needs_no_ai(
 
 
 async def test_a_stop_phrase_reply_to_a_one_off_is_done(ctx, add_raw, fake_ai, bot, make_items, t0, get) -> None:
-    [created] = await make_items({"kind": "task", "title": "Позвонить", "when": {"time": "15:00"}}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Позвонить", "when": {"time": "15:00"}}, now=t0)
     raw = await add_raw("больше не напоминай", reply_item_id=created.item.id)
     await processor.handle_edit(ctx, {"raw_id": raw.id, "item_id": created.item.id})
     assert fake_ai.inputs == []
@@ -124,7 +124,7 @@ async def test_two_times_a_day_card(ctx, add_raw, fake_ai, bot, items_of_raw, lo
         {
             "items": [
                 {
-                    "kind": "task",
+                    "kind": "reminder",
                     "title": "Выпить таблетки",
                     "when": {"text": "каждый день в 9:00 и 18:00", "time": "09:00"},
                     "rrule": "FREQ=DAILY;BYHOUR=9,18;BYMINUTE=0",
@@ -148,7 +148,7 @@ async def test_a_lost_time_is_said_on_the_card(ctx, add_raw, fake_ai, bot, local
         {
             "items": [
                 {
-                    "kind": "task",
+                    "kind": "reminder",
                     "title": "Выпить таблетки",
                     "when": {"text": "каждый день в 9:00", "time": "09:00"},
                     "rrule": "FREQ=DAILY",
@@ -168,8 +168,8 @@ async def test_times_kept_by_two_items_are_not_lost(ctx, add_raw, fake_ai, bot, 
     fake_ai.push(
         {
             "items": [
-                {"kind": "task", "title": "Таблетки", "when": {"time": "09:00"}, "rrule": "FREQ=DAILY"},
-                {"kind": "task", "title": "Собака", "when": {"time": "18:00"}, "rrule": "FREQ=DAILY"},
+                {"kind": "reminder", "title": "Таблетки", "when": {"time": "09:00"}, "rrule": "FREQ=DAILY"},
+                {"kind": "reminder", "title": "Собака", "when": {"time": "18:00"}, "rrule": "FREQ=DAILY"},
             ]
         }
     )
@@ -178,7 +178,7 @@ async def test_times_kept_by_two_items_are_not_lost(ctx, add_raw, fake_ai, bot, 
 
 
 async def test_a_reply_with_two_times_and_one_kept(ctx, add_raw, fake_ai, bot, make_items, t0, get) -> None:
-    [created] = await make_items({"kind": "task", "title": "Таблетки", "when": {"time": "15:00"}}, now=t0)
+    [created] = await make_items({"kind": "reminder", "title": "Таблетки", "when": {"time": "15:00"}}, now=t0)
     raw = await add_raw("каждый день в 9 и 18", reply_item_id=created.item.id)
     fake_ai.push({"intent": "edit", "edit": {"rrule": "FREQ=DAILY", "when": {"text": "в 9", "time": "09:00"}}})
     await processor.handle_edit(ctx, {"raw_id": raw.id, "item_id": created.item.id})
@@ -187,7 +187,7 @@ async def test_a_reply_with_two_times_and_one_kept(ctx, add_raw, fake_ai, bot, m
 
 
 def _series(title: str, phrase: str, at: str, rule: str, **extra: object) -> dict:
-    return {"kind": "task", "title": title, "when": {"text": phrase, "time": at}, "rrule": rule, **extra}
+    return {"kind": "reminder", "title": title, "when": {"text": phrase, "time": at}, "rrule": rule, **extra}
 
 
 async def test_a_time_twelve_hours_apart_lost_is_said(ctx, add_raw, fake_ai, bot, local, frozen) -> None:
@@ -265,7 +265,7 @@ async def test_a_time_asked_from_a_reminder_moves_that_instance_and_redraws_the_
     """[Другая дата…] of a reminder's day picker: the answer moves that instance, and the reminder message (not a
     card) shows the move."""
     [created] = await make_items(
-        {"kind": "task", "title": "Шины", "when": {"period": "this_week"}}, now=local(2026, 10, 6, 8, 0)
+        {"kind": "reminder", "title": "Шины", "when": {"period": "this_week"}}, now=local(2026, 10, 6, 8, 0)
     )
     frozen.set(local(2026, 10, 7, 10, 0))
     fake_ai.push({"intent": "edit", "edit": {"when": {"text": "в субботу в 11", "day": "SA", "time": "11:00"}}})

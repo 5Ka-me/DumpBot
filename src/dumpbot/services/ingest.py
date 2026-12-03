@@ -29,6 +29,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from dumpbot.db.models import Job, RawMessage
+from dumpbot.domain import modes
 from dumpbot.workers import jobs
 
 __all__ = [
@@ -38,6 +39,7 @@ __all__ = [
     "ASK_KEY",
     "CANDIDATES_KEY",
     "EDIT_KEY",
+    "MODE_KEY",
     "NEW_ITEM_KEY",
     "UNDO_KEY",
     "UNHEARD_KEY",
@@ -73,6 +75,9 @@ UNHEARD_KEY: Final = "_unheard"
 # A short "через 5 минут" taken as a snooze of the reminder just sent, then [↩️ Нет, это новая запись] pressed: the
 # message is processed again as a new one, never as a snooze (docs/analysis/usage-2026-11.md §3.6).
 NEW_ITEM_KEY: Final = "_new_item"
+# The bot mode a message came in (docs/features/german.md §1): {"mode": "reminder" | "dump", "explicit": bool} —
+# explicit = a mode hashtag or a mode still on; without it, a message without the owner's own words goes as "dump".
+MODE_KEY: Final = "_mode"
 APP_SOURCE: Final = "app"  # RawMessage.source of "закинуть в свалку" from the Mini App ("telegram" otherwise)
 _TEXT_URL_RE: Final = re.compile(r"(?i)\b(?:https?://|www\.)[^\s<>\"'«»]+")
 _URL_TAIL: Final = ".,;:!?)]}…"
@@ -281,14 +286,22 @@ def _aware(dt: datetime) -> datetime:
 
 
 async def save_incoming(
-    session: AsyncSession, message: Message, *, force_query: bool = False, reply_item_id: int | None = None
+    session: AsyncSession,
+    message: Message,
+    *,
+    force_query: bool = False,
+    reply_item_id: int | None = None,
+    mode: dict[str, Any] | None = None,
 ) -> tuple[RawMessage, bool]:
     """INSERT … ON CONFLICT (chat_id, message_id) DO NOTHING -> ``(raw, created)``. Does not commit.
 
     A redelivered update (after a crash Telegram may send it again) returns the existing row with ``False``.
+    ``mode``: the bot mode the message came in (``MODE_KEY``, docs/features/german.md §1).
     """
     fields = message_to_raw_fields(message)
     fields.update(force_query=force_query, reply_item_id=reply_item_id, status="new")
+    if mode is not None:
+        fields["raw_json"] = {**(fields.get("raw_json") or {}), MODE_KEY: mode}
     stmt = (
         pg_insert(RawMessage)
         .values(**fields)
@@ -323,13 +336,21 @@ async def save_app_text(session: AsyncSession, chat_id: int, text: str, now: dat
         force_query=text.lstrip().startswith("?"),
         tg_date=_aware(now),
         status="new",
-        raw_json={},
+        raw_json={MODE_KEY: _app_mode(text)},
         source=APP_SOURCE,
     )
     session.add(raw)
     await session.flush()
     log.info("saved app message %s", raw.id)
     return raw
+
+
+def _app_mode(text: str) -> dict[str, Any]:
+    """The mode of a Mini App message: its own mode hashtag, else the default (the chat's mode does not apply)."""
+    found = modes.parse(text).mode
+    if found is None or found == "de":
+        return {"mode": modes.DEFAULT_MODE, "explicit": False}
+    return {"mode": found, "explicit": True}
 
 
 async def message_raw_ids(session: AsyncSession, chat_id: int, message_id: int) -> list[int]:

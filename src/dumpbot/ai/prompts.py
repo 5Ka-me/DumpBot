@@ -41,7 +41,7 @@ from typing import Any
 
 from dumpbot.domain.prefs import Prefs
 
-PROMPT_VERSION = "v10"
+PROMPT_VERSION = "v11"
 
 # Telegram caps text at 4096 and captions at 1024 chars, so a real message is always sent in full;
 # this only guards against pathological inputs.
@@ -55,7 +55,7 @@ EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
         {
             "items": [
                 {
-                    "kind": "purchase",
+                    "kind": "reminder",
                     "title": "Купить наушники",
                     "tags": ["электроника"],
                     "when": {"text": "в обед", "time": "lunch"},
@@ -68,7 +68,7 @@ EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
         {
             "items": [
                 {
-                    "kind": "event",
+                    "kind": "reminder",
                     "title": "Встреча с Олегом (15:00)",
                     "when": {"text": "в пятницу в 15", "day": "FR", "time": "15:00"},
                     "lead": [30],
@@ -81,7 +81,7 @@ EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
         {
             "items": [
                 {
-                    "kind": "task",
+                    "kind": "reminder",
                     "title": "Вынести мусор",
                     "when": {"text": "каждый понедельник"},
                     "rrule": "FREQ=WEEKLY;BYDAY=MO",
@@ -94,7 +94,7 @@ EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
         {
             "items": [
                 {
-                    "kind": "task",
+                    "kind": "reminder",
                     "title": "Выпить таблетки",
                     "when": {"text": "каждый день в 9:00 и 18:00", "time": "09:00"},
                     "rrule": "FREQ=DAILY;BYHOUR=9,18;BYMINUTE=0",
@@ -107,7 +107,7 @@ EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
         {
             "items": [
                 {
-                    "kind": "task",
+                    "kind": "reminder",
                     "title": "Заплатить за квартиру",
                     "when": {"text": "5-го каждого месяца", "day": "d5"},
                     "rrule": "FREQ=MONTHLY;BYMONTHDAY=5",
@@ -120,7 +120,7 @@ EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
         {
             "items": [
                 {
-                    "kind": "task",
+                    "kind": "reminder",
                     "title": "Посмотреть Raspberry Pi",
                     "when": {"text": "на этой неделе", "period": "this_week"},
                 }
@@ -129,14 +129,14 @@ EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
     ),
     (
         "в октябре поменять шины",
-        {"items": [{"kind": "task", "title": "Поменять шины", "when": {"text": "в октябре", "period": "2026-10"}}]},
+        {"items": [{"kind": "reminder", "title": "Поменять шины", "when": {"text": "в октябре", "period": "2026-10"}}]},
     ),
     (
         "до пятницы сдать отчёт",
         {
             "items": [
                 {
-                    "kind": "task",
+                    "kind": "reminder",
                     "title": "Сдать отчёт",
                     "when": {"text": "до пятницы", "day": "FR", "role": "deadline"},
                 }
@@ -148,7 +148,7 @@ EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
         {
             "items": [
                 {
-                    "kind": "task",
+                    "kind": "reminder",
                     "title": "Сделать загранпаспорт",
                     "when": {"text": "к лету", "day": "06-01", "role": "deadline"},
                 }
@@ -157,14 +157,14 @@ EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
     ),
     (
         "на днях позвонить Пете",
-        {"items": [{"kind": "task", "title": "Позвонить Пете", "when": {"text": "на днях", "period": "soon"}}]},
+        {"items": [{"kind": "reminder", "title": "Позвонить Пете", "when": {"text": "на днях", "period": "soon"}}]},
     ),
     (
         "когда-нибудь выучить испанский",
         {
             "items": [
                 {
-                    "kind": "task",
+                    "kind": "reminder",
                     "title": "Выучить испанский",
                     "when": {"text": "когда-нибудь", "period": "someday"},
                 }
@@ -176,7 +176,7 @@ EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
         {
             "items": [
                 {
-                    "kind": "task",
+                    "kind": "reminder",
                     "title": "Переезд",
                     "when": {"text": "в субботу", "day": "SA"},
                     "steps": [
@@ -190,12 +190,12 @@ EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
         },
     ),
     (
-        'RELATED CANDIDATES [{"id":12,"kind":"purchase","title":"Купить наушники Sony","date":"2026-09-12"},'
+        'RELATED CANDIDATES [{"id":12,"kind":"reminder","title":"Купить наушники Sony","date":"2026-09-12"},'
         '{"id":31,"kind":"note","title":"Соседи шумят","date":"2026-08-02"}] | купить чехол для наушников Sony',
         {
             "items": [
                 {
-                    "kind": "purchase",
+                    "kind": "reminder",
                     "title": "Купить чехол для наушников Sony",
                     "tags": ["электроника"],
                     "related": [12],
@@ -207,8 +207,8 @@ EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
         "через 2 часа забрать посылку, а завтра позвонить маме",
         {
             "items": [
-                {"kind": "task", "title": "Забрать посылку", "when": {"text": "через 2 часа", "in_min": 120}},
-                {"kind": "task", "title": "Позвонить маме", "when": {"text": "завтра", "day": "+1"}},
+                {"kind": "reminder", "title": "Забрать посылку", "when": {"text": "через 2 часа", "in_min": 120}},
+                {"kind": "reminder", "title": "Позвонить маме", "when": {"text": "завтра", "day": "+1"}},
             ]
         },
     ),
@@ -217,7 +217,7 @@ EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
         {
             "items": [
                 {
-                    "kind": "task",
+                    "kind": "reminder",
                     "title": "Записаться к врачу",
                     "when": {"text": "завтра на час", "day": "+1", "time": "13:00"},
                 }
@@ -226,7 +226,7 @@ EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
     ),
     (
         "buy milk after work",
-        {"items": [{"kind": "purchase", "title": "Buy milk", "when": {"text": "after work", "time": "after_work"}}]},
+        {"items": [{"kind": "reminder", "title": "Buy milk", "when": {"text": "after work", "time": "after_work"}}]},
     ),
     (
         "сегодня звонил Петя, просил перезвонить в четверг вечером",
@@ -234,7 +234,7 @@ EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
             "items": [
                 {"kind": "note", "title": "Звонил Петя"},
                 {
-                    "kind": "task",
+                    "kind": "reminder",
                     "title": "Перезвонить Пете",
                     "when": {"text": "в четверг вечером", "day": "TH", "time": "evening"},
                 },
@@ -245,7 +245,12 @@ EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
         "встреча с Олегом в 8",
         {
             "items": [
-                {"kind": "event", "title": "Встреча с Олегом", "when": {"text": "в 8", "time": "20:00"}, "conf": "low"}
+                {
+                    "kind": "reminder",
+                    "title": "Встреча с Олегом",
+                    "when": {"text": "в 8", "time": "20:00"},
+                    "conf": "low",
+                }
             ],
             "ask": {"q": "В 8 утра или вечера?", "options": ["08:00", "20:00"]},
         },
@@ -253,7 +258,7 @@ EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
     ("что у меня завтра?", {"intent": "query", "query": {"range": "tomorrow"}}),
     ("когда я записан к стоматологу?", {"intent": "query", "query": {"text": "стоматолог", "answer": "summary"}}),
     (
-        'RELATED CANDIDATES [{"id":40,"kind":"purchase","title":"Купить молоко","date":"2026-10-05"}] | купил молоко',
+        'RELATED CANDIDATES [{"id":40,"kind":"reminder","title":"Купить молоко","date":"2026-10-05"}] | купил молоко',
         {"intent": "edit", "edit": {"target": "молоко", "action": "done"}},
     ),
     (
@@ -303,8 +308,9 @@ Never invent facts. Omit empty, null and default fields.
 
 INPUT lines: NOW, CAL (next 7 days), SRC (text | voice = transcript, may have errors | photo = image attached, \
 MSG is its caption | forward | link | other), FORWARDED FROM, LINKS (url: title), REPLYING TO ITEM, \
-CLARIFICATION (owner's answer to your question: apply it, don't ask again), MODE query, RELATED CANDIDATES (earlier \
-items with similar words), MSG.
+CLARIFICATION (owner's answer to your question: apply it, don't ask again), MODE query, MODE reminder / MODE dump \
+(kinds of new items: reminder → reminder; dump → idea / note / link / meme / quote / other, no when), \
+RELATED CANDIDATES (earlier items with similar words), MSG.
 
 INTENT: save (default) | query = asks about OWN saved data or schedule ("что у меня завтра?", \
 "какие идеи я сохранял?"); MODE query → always query | edit = changes an EXISTING item ("перенеси", "отмени", \
@@ -314,10 +320,10 @@ Done in the past tense ("купил X", "сделал X", "готово: X") abo
 fact.
 
 ITEMS: split independent things into separate items (one per thing to buy), at most 20; more than 8 things to buy \
-→ ONE purchase item with the list in details.
-kind: task = something to do | event = meeting, appointment, something happening at a time | purchase = something \
-to buy | idea | note = thought, fact, diary | link = saved link/article | meme = humor, meme image | quote | other.
-title: short (max 120 chars), imperative for tasks, in the message language. details: extra info only \
+→ ONE reminder item with the list in details.
+kind: reminder = anything to do, attend or buy (one kind for all) | idea | note = thought, fact, diary | link = \
+saved link/article | meme = humor, meme image | quote | other.
+title: short (max 120 chars), imperative for things to do, in the message language. details: extra info only \
 (max 600 chars). tags: 0-4 lowercase, no "#". conf: high|med|low.
 related: ids from RELATED CANDIDATES about the same specific subject (same thing to buy, project, person, trip), \
 max 3; shared verbs (купить, прогуглить), time words or the same kind are not enough; in doubt omit. \
@@ -422,6 +428,7 @@ def build_user_text(
     clarification: str | None = None,
     force_query: bool = False,
     related: list[dict[str, Any]] | None = None,
+    mode: str | None = None,
 ) -> str:
     """Dynamic part of the extraction prompt: NOW, CAL, SRC, optional context lines, then MSG (always last).
 
@@ -441,6 +448,8 @@ def build_user_text(
         lines.append(f"CLARIFICATION {_one_line(clarification)}")
     if force_query:
         lines.append("MODE query")
+    elif mode in ("reminder", "dump"):
+        lines.append(f"MODE {mode}")
     if related:
         lines.append("RELATED CANDIDATES " + _compact_json(related))
     msg = (text or "").strip()[:MAX_MSG_CHARS]

@@ -46,7 +46,10 @@ def chutes_now(*extra: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def task(title: str) -> dict[str, Any]:
-    return {"intent": "save", "items": [{"kind": "task", "title": title, "when": {"text": "завтра в 11", "day": "+1"}}]}
+    return {
+        "intent": "save",
+        "items": [{"kind": "reminder", "title": title, "when": {"text": "завтра в 11", "day": "+1"}}],
+    }
 
 
 def notices(e2e: Any) -> list[str]:

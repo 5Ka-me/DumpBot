@@ -12,7 +12,7 @@ const TZ = "Europe/Moscow";
 function item(over: Partial<ItemDetail> = {}): ItemDetail {
   return {
     id: 4,
-    kind: "task",
+    kind: "reminder",
     title: "Заказать машину",
     details: null,
     tags: [],

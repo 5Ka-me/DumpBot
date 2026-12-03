@@ -17,9 +17,9 @@ from dumpbot.db.models import Item, Occurrence
 from dumpbot.domain import recurrence
 from dumpbot.services import items
 
-DAILY_9 = {"kind": "task", "title": "Зарядка", "rrule": "FREQ=DAILY", "when": {"time": "09:00"}}
+DAILY_9 = {"kind": "reminder", "title": "Зарядка", "rrule": "FREQ=DAILY", "when": {"time": "09:00"}}
 PILLS = {
-    "kind": "task",
+    "kind": "reminder",
     "title": "Выпить таблетки",
     "rrule": "FREQ=DAILY;BYHOUR=9,18;BYMINUTE=0",
     "when": {"text": "каждый день в 9:00 и 18:00", "time": "09:00"},
@@ -104,7 +104,7 @@ async def test_stop_patch_closes_the_due_instance(session, make, occurrences_of,
 
 
 async def test_stop_patch_of_a_one_off_is_done(session, make, now, prefs):
-    [c] = await make({"kind": "task", "title": "Позвонить", "when": {"time": "15:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Позвонить", "when": {"time": "15:00"}}, now=now)
     result = await items.apply_patch(session, c.item.id, EditPatch(action="stop_recurrence"), prefs, now)
     assert (result.item.status, result.occurrence.status) == ("done", "done")
 
@@ -267,7 +267,7 @@ async def test_two_times_a_day_series_goes_on(session, make, occurrences_of, rem
 
 async def test_a_reply_gives_a_task_two_times_a_day(session, make, local, now, prefs):
     """ "каждый день в 9 и 18" in reply to a card: the series names both times, starts at the next one."""
-    [c] = await make({"kind": "task", "title": "Таблетки", "when": {"time": "15:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Таблетки", "when": {"time": "15:00"}}, now=now)
     when = When(text="каждый день в 9 и 18", time="09:00")
     result = await items.apply_patch(
         session, c.item.id, EditPatch(rrule="FREQ=DAILY;BYHOUR=9,18", when=when), prefs, now
@@ -282,7 +282,7 @@ async def test_a_reply_gives_a_task_two_times_a_day(session, make, local, now, p
 async def test_count_starts_at_the_first_time_still_ahead(session, make, local, now, prefs):
     """ "каждый день в 9 и 18, 4 раза" in reply at noon: the past 09:00 of today does not use one up — today 18:00
     and the next two days."""
-    [c] = await make({"kind": "task", "title": "Таблетки", "when": {"time": "15:00"}}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Таблетки", "when": {"time": "15:00"}}, now=now)
     noon = local(2026, 10, 6, 12, 0)
     when = When(text="каждый день в 9 и 18, 4 раза", time="09:00")
     patch = EditPatch(rrule="FREQ=DAILY;BYHOUR=9,18;BYMINUTE=0;COUNT=4", when=when)
@@ -302,7 +302,7 @@ async def test_count_starts_at_the_first_time_still_ahead(session, make, local, 
 
 
 async def test_picked_day_of_a_span_is_that_day_at_the_default_time(session, make, local, now, prefs, reminders_of):
-    [c] = await make({"kind": "task", "title": "Посмотреть Raspberry Pi", "when": WEEK}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Посмотреть Raspberry Pi", "when": WEEK}, now=now)
     assert items.day_time(c.item, c.occurrence, prefs) == prefs.task_default_time
     result = await items.move_to_day(session, c.occurrence.id, date(2026, 10, 8), prefs, now)
     assert (result.occurrence.due_at, result.occurrence.precision) == (local(2026, 10, 8, 19, 0), "exact")
@@ -312,7 +312,7 @@ async def test_picked_day_of_a_span_is_that_day_at_the_default_time(session, mak
 
 async def test_picked_day_keeps_the_time_and_the_lead(session, make, local, now, prefs, reminders_of):
     """ "Встреча (15:00)" notified at 14:30 ("за 30 минут"): the picked day keeps 15:00 and the lead."""
-    spec = {"kind": "event", "title": "Встреча (15:00)", "when": {"day": "+1", "time": "15:00"}, "lead": [30]}
+    spec = {"kind": "reminder", "title": "Встреча (15:00)", "when": {"day": "+1", "time": "15:00"}, "lead": [30]}
     [c] = await make(spec, now=now)
     assert items.day_time(c.item, c.occurrence, prefs) == time(15, 0)
     result = await items.move_to_day(session, c.occurrence.id, date(2026, 10, 9), prefs, now)
@@ -321,7 +321,7 @@ async def test_picked_day_keeps_the_time_and_the_lead(session, make, local, now,
 
 
 async def test_picked_day_of_a_deadline_stays_a_deadline(session, make, local, now, prefs, reminders_of):
-    spec = {"kind": "task", "title": "Сдать отчёт", "when": {"text": "до пятницы", "day": "FR", "role": "deadline"}}
+    spec = {"kind": "reminder", "title": "Сдать отчёт", "when": {"text": "до пятницы", "day": "FR", "role": "deadline"}}
     [c] = await make(spec, now=now)
     result = await items.move_to_day(session, c.occurrence.id, date(2026, 10, 13), prefs, now)
     assert result.occurrence.due_at == local(2026, 10, 13, 19, 0)
@@ -331,7 +331,7 @@ async def test_picked_day_of_a_deadline_stays_a_deadline(session, make, local, n
 
 
 async def test_picker_days_start_today_while_the_time_is_ahead(make, local, now, prefs):
-    [c] = await make({"kind": "task", "title": "Посмотреть Raspberry Pi", "when": WEEK}, now=now)
+    [c] = await make({"kind": "reminder", "title": "Посмотреть Raspberry Pi", "when": WEEK}, now=now)
     days = items.picker_days(c.item, c.occurrence, prefs, now)  # 10:00: today's 19:00 is ahead
     assert days == [date(2026, 10, 6 + i) for i in range(7)]
     late = items.picker_days(c.item, c.occurrence, prefs, local(2026, 10, 6, 19, 30))

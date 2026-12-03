@@ -139,7 +139,7 @@ def db_time(job: meter.Meter, since: float, until: float) -> float:
 
 def task(*titles: str, at: str = "18:00") -> dict[str, Any]:
     when = {"text": f"в {at}", "time": at}
-    return {"intent": "save", "items": [{"kind": "task", "title": t, "when": when} for t in titles]}
+    return {"intent": "save", "items": [{"kind": "reminder", "title": t, "when": when} for t in titles]}
 
 
 def text(e2e: Any, words: str, extraction: dict[str, Any]) -> Callable[[], int]:

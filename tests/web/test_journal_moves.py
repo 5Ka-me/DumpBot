@@ -25,7 +25,7 @@ async def _wait_events(db, count: int, limit_s: float = 3.0) -> list[Event]:
 
 
 async def test_moves_are_marked(api, make_items, db) -> None:
-    [created] = await make_items({"kind": "task", "title": "Отчёт", "when": TOMORROW_12})
+    [created] = await make_items({"kind": "reminder", "title": "Отчёт", "when": TOMORROW_12})
     item_id = created.item.id
     calls = [
         ("post", f"/api/items/{item_id}/when", {"due_local": "2026-10-09T15:00"}, True),
@@ -55,8 +55,8 @@ async def test_a_refused_move_is_no_move(api, make_items, db) -> None:
 
 async def test_the_bulk_move_journals_each_item(api, make_items, db, frozen) -> None:
     first, second = await make_items(
-        {"kind": "task", "title": "Отчёт", "when": TODAY_12},
-        {"kind": "task", "title": "Звонок", "when": {"text": "сегодня в 13", "time": "13:00"}},
+        {"kind": "reminder", "title": "Отчёт", "when": TODAY_12},
+        {"kind": "reminder", "title": "Звонок", "when": {"text": "сегодня в 13", "time": "13:00"}},
     )
     frozen.advance(hours=5)
 

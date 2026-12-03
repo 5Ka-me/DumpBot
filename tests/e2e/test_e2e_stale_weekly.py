@@ -25,7 +25,7 @@ def local(y: int, mo: int, d: int, h: int, mi: int = 0) -> datetime:
 
 
 def task(title: str, when: dict[str, Any]) -> dict[str, Any]:
-    return {"intent": "save", "items": [{"kind": "task", "title": title, "when": when}]}
+    return {"intent": "save", "items": [{"kind": "reminder", "title": title, "when": when}]}
 
 
 async def save(e2e: Any, text: str, extraction: dict[str, Any]) -> None:

@@ -11,7 +11,7 @@ from dumpbot.db.models import Item, Job, RawMessage
 from dumpbot.services import processor
 from dumpbot.services.ingest import APP_SOURCE
 
-MILK = {"intent": "save", "items": [{"kind": "purchase", "title": "Купить молоко"}]}
+MILK = {"intent": "save", "items": [{"kind": "reminder", "title": "Купить молоко"}]}
 
 
 async def test_inbox_saves_through_the_pipeline(api, fake_ai, run_jobs, db, jobs_all, bot, ctx) -> None:
@@ -35,7 +35,7 @@ async def test_inbox_saves_through_the_pipeline(api, fake_ai, run_jobs, db, jobs
     status = (await api.get(f"/api/inbox/{raw.id}")).data
     assert status["status"] == "done" and status["pending"] is False
     [row] = status["items"]
-    assert row["title"] == "Купить молоко" and row["kind"] == "purchase"
+    assert row["title"] == "Купить молоко" and row["kind"] == "reminder"
     assert row["urls"] == ["https://shop.example/milk"]
     assert status["note"] is None and status["ask"] is None and status["candidates"] is None
     assert status["answer"] is None and status["edited"] == []
@@ -46,7 +46,7 @@ async def test_inbox_saves_through_the_pipeline(api, fake_ai, run_jobs, db, jobs
 
 
 async def test_question_gets_an_answer_with_rows(api, fake_ai, run_jobs, make_items, bot) -> None:
-    [milk] = await make_items({"kind": "purchase", "title": "Купить молоко"})
+    [milk] = await make_items({"kind": "reminder", "title": "Купить молоко"})
     raw_id = (await api.post("/api/inbox", {"text": "? что купить"})).data["raw_id"]
     fake_ai.push({"intent": "query", "query": {"text": "купить", "answer": "summary"}})
     fake_ai.answers.append("Молоко")
@@ -64,7 +64,7 @@ async def test_clarifying_question_and_its_answer(api, fake_ai, run_jobs, jobs_a
     raw_id = (await api.post("/api/inbox", {"text": "встреча в 8"})).data["raw_id"]
     fake_ai.push(
         {
-            "items": [{"kind": "event", "title": "Встреча", "when": {"text": "в 8", "time": "08:00"}}],
+            "items": [{"kind": "reminder", "title": "Встреча", "when": {"text": "в 8", "time": "08:00"}}],
             "ask": {"q": "В 8 утра или вечера?", "options": ["утра", "вечера"]},
         }
     )
@@ -80,7 +80,7 @@ async def test_clarifying_question_and_its_answer(api, fake_ai, run_jobs, jobs_a
     again = await api.post(f"/api/inbox/{raw_id}/answer", {"option": 0})
     assert (again.status, again.data["error"]["code"]) == (409, "already_answered")
 
-    fake_ai.push({"items": [{"kind": "event", "title": "Встреча", "when": {"text": "в 20", "time": "20:00"}}]})
+    fake_ai.push({"items": [{"kind": "reminder", "title": "Встреча", "when": {"text": "в 20", "time": "20:00"}}]})
     await run_jobs()
     assert fake_ai.inputs[-1].clarification == "вечера"
     status = (await api.get(f"/api/inbox/{raw_id}")).data
@@ -93,8 +93,12 @@ async def test_clarifying_question_and_its_answer(api, fake_ai, run_jobs, jobs_a
 
 async def test_edit_with_candidates_and_the_pick(api, fake_ai, run_jobs, make_items, bot) -> None:
     first, second = await make_items(
-        {"kind": "event", "title": "Встреча с Олегом", "when": {"text": "завтра в 13", "day": "+1", "time": "13:00"}},
-        {"kind": "event", "title": "Встреча с Олегом по проекту"},
+        {
+            "kind": "reminder",
+            "title": "Встреча с Олегом",
+            "when": {"text": "завтра в 13", "day": "+1", "time": "13:00"},
+        },
+        {"kind": "reminder", "title": "Встреча с Олегом по проекту"},
     )
     raw_id = (await api.post("/api/inbox", {"text": "перенеси встречу с Олегом на пятницу"})).data["raw_id"]
     edit = {"target": "встреча с Олегом", "when": {"text": "на пятницу", "day": "FR"}}
@@ -123,7 +127,7 @@ async def test_destructive_edit_of_a_single_match_still_asks_in_the_app(
 ) -> None:
     """The app has no [↩️ Отменить]: delete / done / … wait for the pick there (iteration 3, §3), then apply the
     edit read from the message."""
-    [created] = await make_items({"kind": "task", "title": "Стрижка"})
+    [created] = await make_items({"kind": "reminder", "title": "Стрижка"})
     raw_id = (await api.post("/api/inbox", {"text": "удали стрижку"})).data["raw_id"]
     fake_ai.push({"intent": "edit", "edit": {"target": "Стрижка", "action": "delete"}})
     await run_jobs()
@@ -139,7 +143,7 @@ async def test_destructive_edit_of_a_single_match_still_asks_in_the_app(
 
 
 async def test_edit_of_a_single_exact_match_is_applied(api, fake_ai, run_jobs, make_items, bot) -> None:
-    [created] = await make_items({"kind": "task", "title": "Стрижка"})
+    [created] = await make_items({"kind": "reminder", "title": "Стрижка"})
     raw_id = (await api.post("/api/inbox", {"text": "перенеси стрижку на завтра 18:00"})).data["raw_id"]
     edit = {"target": "Стрижка", "when": {"text": "завтра 18:00", "day": "+1", "time": "18:00"}}
     fake_ai.push({"intent": "edit", "edit": edit})
@@ -204,7 +208,7 @@ async def test_dead_job_of_an_app_message(api, ctx, db, bot) -> None:
 
 
 async def test_dead_app_job_without_a_message_is_not_announced(api, ctx, make_items, db, bot) -> None:
-    [created] = await make_items({"kind": "task", "title": "Переезд"})
+    [created] = await make_items({"kind": "reminder", "title": "Переезд"})
     await api.post(f"/api/items/{created.item.id}/split")
     [job] = await db(select(Job))
     await processor.on_dead(ctx, job)
@@ -224,7 +228,7 @@ async def test_inbox_validation(api, add_raw) -> None:
 async def test_inbox_items_belong_to_the_app_message(api, fake_ai, run_jobs, db) -> None:
     raw_id = (await api.post("/api/inbox", {"text": "переезд, распиши по шагам"})).data["raw_id"]
     fake_ai.push(
-        {"items": [{"kind": "task", "title": "Переезд", "steps": [{"title": "Коробки"}, {"title": "Машина"}]}]}
+        {"items": [{"kind": "reminder", "title": "Переезд", "steps": [{"title": "Коробки"}, {"title": "Машина"}]}]}
     )
     await run_jobs()
     status = (await api.get(f"/api/inbox/{raw_id}")).data
