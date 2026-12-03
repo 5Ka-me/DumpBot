@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from dumpbot.ai.schemas import ExtractedItem, Extraction
 from dumpbot.bot.cbdata import PickCb
-from dumpbot.bot.sender import PURPOSE_ASK, PURPOSE_PICK, REACT_ASK, REACT_SAVED, REACT_SEEN
+from dumpbot.bot.sender import PURPOSE_ASK, PURPOSE_PICK, PURPOSE_SHORTCUT, REACT_ASK, REACT_SAVED, REACT_SEEN
 from dumpbot.db.models import BotMessage, Item
 from dumpbot.domain.prefs import Prefs
 from dumpbot.services import ingest, items
@@ -324,3 +324,30 @@ async def test_unknown_command_gets_a_hint_and_is_not_saved(feed, updates, seed,
     assert await seed.raws() == []
     [msg] = tg.of(SendMessage)
     assert "/help" in msg.text
+
+
+async def test_reply_to_a_shortcut_echo_edits_what_it_saved(feed, updates, seed, tg) -> None:
+    # A text from the iPhone Shortcut (POST /capture) is the bot's "📲 …" echo: it stands in for the owner's message.
+    one = await seed.raw(650, text="позвонить в банк", source=ingest.SHORTCUT_SOURCE)
+    [item_id] = await _items_from(seed, one, "Позвонить в банк")
+    await seed.bot_message(650, purpose=PURPOSE_SHORTCUT, raw_message_id=one.id)
+    two = await seed.raw(651, text="купить хлеб и позвонить маме", source=ingest.SHORTCUT_SOURCE)
+    bread, mum = await _items_from(seed, two, "Купить хлеб", "Позвонить маме")
+    await seed.bot_message(651, purpose=PURPOSE_SHORTCUT, raw_message_id=two.id)
+    none = await seed.raw(652, text="?что у меня завтра", source=ingest.SHORTCUT_SOURCE)
+    await seed.bot_message(652, purpose=PURPOSE_SHORTCUT, raw_message_id=none.id)
+
+    await feed(updates.message("это задача, напомни вечером", reply_to=650))
+    reply = (await seed.raws())[-1]
+    assert reply.reply_item_id == item_id
+    [job] = await seed.jobs()
+    assert (job.kind, job.payload) == ("edit", {"raw_id": reply.id, "item_id": item_id})
+
+    await feed(updates.message("это задача", reply_to=651))
+    reply = (await seed.raws())[-1]
+    assert reply.status == "done" and reply.raw_json[ingest.CANDIDATES_KEY] == [bread, mum]
+    assert "Какую запись изменить?" in tg.sent[-1].text
+
+    await feed(updates.message("и послезавтра", reply_to=652))
+    assert (await seed.raws())[-1].reply_item_id is None
+    assert [j.kind for j in await seed.jobs()] == ["edit", "message"]

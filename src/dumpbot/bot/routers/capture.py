@@ -6,7 +6,8 @@ what it answers (``reply_target``):
 - a bot message linked to an item (card, reminder, "🎤 Не разобрал" after a voice reply) -> an edit of that item
   (job "edit"); a reminder's (and that "Не разобрал"'s) instance goes with it: "готово" to the 18:00 reminder of
   "в 9:00 и 18:00" is about the 18:00 one;
-- the owner's own message -> an edit of the item saved from it; several items -> "Какую запись изменить?";
+- the owner's own message (or the bot's "📲 …" echo of a Shortcut text, which stands in for it) -> an edit of the item
+  saved from it; several items -> "Какую запись изменить?";
 - the clarifying question 🤔 (text) -> its answer (job "clarify", like an option button);
 - "Какую запись изменить?" with a number -> that item (job "edit", like its button);
 - the /search prompt (text) -> the search; the /ask prompt -> the question (query mode);
@@ -245,6 +246,12 @@ async def reply_target(session: AsyncSession, ctx: AppContext, message: Message)
     row = await sender.lookup(session, ctx.chat_id, replied.message_id)
     if row is None:
         return Reply()
+    if row.purpose == sender.PURPOSE_SHORTCUT and row.raw_message_id is not None:
+        # The "📲 …" echo of a Shortcut text stands in for the owner's own message: a reply edits what it saved.
+        rows = await query.items_of_raw(session, [row.raw_message_id])
+        if len(rows) == 1:
+            return Reply(item_id=rows[0].item_id)
+        return Reply(candidates=tuple(rows))
     if row.purpose == sender.PURPOSE_DE_TASK:
         exercise_id = await german.exercise_of(session, replied.message_id)
         return Reply(de_exercise=exercise_id, de_mode=exercise_id is None)

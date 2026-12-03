@@ -59,6 +59,10 @@ PURPOSE_DE_TASK: Final = "de_task"
 PURPOSE_DE_REPLY: Final = "de_reply"
 PURPOSE_DE_TIMES: Final = "de_times"
 PURPOSE_DE_MENU: Final = "de_menu"
+# The text sent by an iPhone Shortcut (``POST /capture``), posted into the chat as "📲 …" (raw_message_id = its raw
+# message, whose message_id is this message's): it stands in for the owner's own message — cards reply to it, and a
+# reply to it edits the items saved from it.
+PURPOSE_SHORTCUT: Final = "shortcut"
 
 _NOT_MODIFIED: Final = "message is not modified"
 _CANT_EDIT: Final[tuple[str, ...]] = (

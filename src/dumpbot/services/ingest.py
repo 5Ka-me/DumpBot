@@ -41,6 +41,7 @@ __all__ = [
     "EDIT_KEY",
     "MODE_KEY",
     "NEW_ITEM_KEY",
+    "SHORTCUT_SOURCE",
     "UNDO_KEY",
     "UNHEARD_KEY",
     "enqueue_processing",
@@ -52,6 +53,7 @@ __all__ = [
     "rejected_transcript",
     "save_app_text",
     "save_incoming",
+    "save_shortcut_text",
     "text_urls",
     "was_asked",
 ]
@@ -79,6 +81,9 @@ NEW_ITEM_KEY: Final = "_new_item"
 # explicit = a mode hashtag or a mode still on; without it, a message without the owner's own words goes as "dump".
 MODE_KEY: Final = "_mode"
 APP_SOURCE: Final = "app"  # RawMessage.source of "закинуть в свалку" from the Mini App ("telegram" otherwise)
+# RawMessage.source of a text from an iPhone Shortcut (``POST /capture``): its message_id is the bot's "📲 …" echo in
+# the chat, so it is answered in the chat like a typed message.
+SHORTCUT_SOURCE: Final = "shortcut"
 _TEXT_URL_RE: Final = re.compile(r"(?i)\b(?:https?://|www\.)[^\s<>\"'«»]+")
 _URL_TAIL: Final = ".,;:!?)]}…"
 _FILE_FIELDS: Final = (
@@ -345,8 +350,30 @@ async def save_app_text(session: AsyncSession, chat_id: int, text: str, now: dat
     return raw
 
 
+def save_shortcut_text(session: AsyncSession, chat_id: int, message_id: int, text: str, now: datetime) -> RawMessage:
+    """Text sent by an iPhone Shortcut (``POST /capture``) as a raw message (``source="shortcut"``, status new).
+    ``message_id`` is the bot's "📲 …" echo of it in the chat: the processor replies and reacts to that message, as to
+    a typed one. "?" at the start makes it a question; the mode is its own hashtag or the default, as in the Mini App
+    (a Shortcut text never goes to the German exercises). Does not commit (the caller flushes with the commit)."""
+    raw = RawMessage(
+        chat_id=chat_id,
+        message_id=message_id,
+        content_type="text",
+        text=text,
+        urls=text_urls(text),
+        force_query=text.lstrip().startswith("?"),
+        tg_date=_aware(now),
+        status="new",
+        raw_json={MODE_KEY: _app_mode(text)},
+        source=SHORTCUT_SOURCE,
+    )
+    session.add(raw)
+    return raw
+
+
 def _app_mode(text: str) -> dict[str, Any]:
-    """The mode of a Mini App message: its own mode hashtag, else the default (the chat's mode does not apply)."""
+    """The mode of a Mini App (or Shortcut) message: its own mode hashtag, else the default (the chat's mode does not
+    apply)."""
     found = modes.parse(text).mode
     if found is None or found == "de":
         return {"mode": modes.DEFAULT_MODE, "explicit": False}

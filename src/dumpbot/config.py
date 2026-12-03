@@ -86,6 +86,9 @@ class Settings(BaseSettings):
     webapp_port: int = 8080
     webapp_url: str = ""  # public HTTPS address for the menu button, e.g. https://dump.<tailnet>.ts.net
     webapp_static_dir: str = "/app/webapp"  # the frontend build (index.html + assets)
+    # iPhone Shortcut / any HTTP client (docs/features/shortcut.md): ``POST /capture`` with ``Authorization: Bearer
+    # <token>`` on the same web server (needs WEBAPP_ENABLED). "" or shorter than 24 characters = the endpoint is off.
+    capture_token: SecretStr = SecretStr("")
 
     # Seeds for the per-user preferences row
     default_tz: str = "Europe/Warsaw"

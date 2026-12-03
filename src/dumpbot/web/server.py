@@ -32,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from dumpbot.context import AppContext
 from dumpbot.services import events
-from dumpbot.web import api_inbox, api_items, api_lists, files
+from dumpbot.web import api_inbox, api_items, api_lists, capture, files
 from dumpbot.web.auth import auth_middleware
 from dumpbot.web.http import API_PREFIX, CTX, JOURNAL_DATA, JOURNAL_EXTRA, Handler, ctx_of, errors_middleware
 
@@ -97,6 +97,7 @@ def build_web_app(ctx: AppContext, *, static_dir: str | Path | None = None) -> w
     app[STATIC] = Path(static_dir) if static_dir else Path()
     app.add_routes([*api_lists.routes(), *api_items.routes(), *api_inbox.routes(), *files.routes()])
     app.router.add_get(HEALTHZ, healthz)  # GET and HEAD; before the frontend's catch-all
+    app.router.add_post(capture.PATH, capture.post_capture)  # iPhone Shortcut: its own token, not initData
     app.router.add_get("/{tail:.*}", frontend)
     app.on_response_prepare.append(_headers)
     return app
